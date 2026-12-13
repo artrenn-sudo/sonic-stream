@@ -64,7 +64,7 @@ export function LyricsView() {
 
   if (!currentTrack) {
     return (
-      <main className="flex-1 min-w-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl flex items-center justify-center p-8">
+      <main className="flex-1 min-w-0 bg-[#121212] rounded-lg flex items-center justify-center p-8">
         <div className="text-center max-w-sm">
           <Mic2 className="w-10 h-10 text-neutral-500 mx-auto mb-3" />
           <h2 className="text-lg font-bold text-white mb-1">No track playing</h2>
@@ -78,9 +78,9 @@ export function LyricsView() {
 
   return (
     <main
-      className="flex-1 min-w-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl overflow-y-auto dark-scrollbar"
+      className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar"
       style={{
-        background: `linear-gradient(180deg, ${ambientColor}40 0%, rgba(16,20,31,0.85) 45%, rgba(16,20,31,0.92) 100%)`,
+        background: `linear-gradient(180deg, ${ambientColor}45 0%, #121212 50%, #121212 100%)`,
       }}
     >
       <div className="max-w-3xl mx-auto px-8 py-12">

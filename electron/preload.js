@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('sonicElectron', {
 contextBridge.exposeInMainWorld('electronAPI', {
   toggleMiniPlayer: () => ipcRenderer.invoke('window:toggle-mini-player'),
   closeMiniPlayer: () => ipcRenderer.invoke('window:close-mini-player'),
+  focusMainWindow: () => ipcRenderer.invoke('window:focus-main'),
   sendMiniState: (state) => ipcRenderer.send('mini-sync-state', state),
   onMiniState: (callback) => {
     const handler = (_event, state) => callback(state);

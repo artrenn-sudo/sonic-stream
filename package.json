@@ -22,6 +22,15 @@
       "!server/sonic.db",
       "!server/uploads/avatars/*"
     ],
+    "extraResources": [
+      {
+        "from": "server",
+        "to": "server-env",
+        "filter": [
+          ".env"
+        ]
+      }
+    ],
     "asarUnpack": [
       "**/node_modules/sqlite3/**"
     ],

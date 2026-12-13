@@ -187,7 +187,7 @@ export function SearchView({
 
   if (!trimmed) {
     return (
-      <main className="flex-1 min-w-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl overflow-y-auto dark-scrollbar p-6 space-y-8">
+      <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar p-6 space-y-8">
         {recentSearches.length > 0 && (
           <section>
             <div className="flex items-center justify-between mb-3">
@@ -254,7 +254,7 @@ export function SearchView({
     onlineLoading;
 
   return (
-    <main className="flex-1 min-w-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl overflow-y-auto dark-scrollbar p-6 space-y-6">
+    <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar p-6 space-y-6">
       {/* Filter Tabs */}
       <div className="flex items-center gap-2 flex-wrap select-none">
         {(['All', 'Tracks', 'Artists', 'Albums', 'Playlists', 'Online (YouTube)'] as const).map((tab) => {
@@ -280,7 +280,7 @@ export function SearchView({
           <div className="h-32 rounded-xl bg-white/5" />
         </div>
       ) : !hasResults ? (
-        <div className="rounded-xl bg-[#181818] border border-white/10 p-10 text-center max-w-md mx-auto mt-10">
+        <div className="rounded-lg bg-[#181818] p-10 text-center max-w-md mx-auto mt-10">
           <h2 className="text-base font-bold text-white mb-1">
             No results found for &ldquo;{trimmed}&rdquo;
           </h2>
@@ -489,7 +489,7 @@ export function SearchView({
                     key={ar.id}
                     type="button"
                     onClick={() => onNavigate({ type: 'artist', id: ar.id })}
-                    className="w-40 shrink-0 p-3 rounded-lg bg-[#181818] hover:bg-[#242424] text-left cursor-pointer"
+                    className="w-40 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] text-left transition-colors cursor-pointer"
                   >
                     <div className="w-full aspect-square rounded-full overflow-hidden bg-gradient-to-br from-fuchsia-500/80 to-purple-950 flex items-center justify-center mb-3">
                       {ar.avatar_url ? (
@@ -520,7 +520,7 @@ export function SearchView({
                     key={al.id}
                     type="button"
                     onClick={() => onNavigate({ type: 'album', id: al.id })}
-                    className="w-40 shrink-0 p-3 rounded-lg bg-[#181818] hover:bg-[#242424] text-left cursor-pointer"
+                    className="w-40 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] text-left transition-colors cursor-pointer"
                   >
                     <div className="w-full aspect-square rounded-md overflow-hidden bg-gradient-to-br from-indigo-500/80 to-slate-900 flex items-center justify-center mb-3">
                       {al.cover_url ? (
@@ -553,7 +553,7 @@ export function SearchView({
                     key={pl.id}
                     type="button"
                     onClick={() => onNavigate({ type: 'playlist', id: pl.id })}
-                    className="w-40 shrink-0 p-3 rounded-lg bg-[#181818] hover:bg-[#242424] text-left cursor-pointer"
+                    className="w-40 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] text-left transition-colors cursor-pointer"
                   >
                     <div className="w-full aspect-square rounded-md bg-gradient-to-br from-emerald-500/80 to-teal-900 flex items-center justify-center mb-3">
                       <ListMusic className="w-10 h-10 text-white/90" />
@@ -583,7 +583,7 @@ export function SearchView({
                       onClick={() =>
                         onNavigate({ type: 'spotify-artist', spotifyId: ar.spotify_id })
                       }
-                      className="w-40 shrink-0 p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.05] text-left transition-colors cursor-pointer"
+                      className="w-40 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] text-left transition-colors cursor-pointer"
                     >
                       <div className="w-full aspect-square rounded-full overflow-hidden bg-[#181C2A] flex items-center justify-center mb-3 shadow-lg">
                         {ar.avatar_url ? (
@@ -617,7 +617,7 @@ export function SearchView({
                       onClick={() =>
                         onNavigate({ type: 'spotify-album', spotifyId: al.spotify_id })
                       }
-                      className="w-40 shrink-0 p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.05] text-left transition-colors cursor-pointer"
+                      className="w-40 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] text-left transition-colors cursor-pointer"
                     >
                       <div className="w-full aspect-square rounded-lg overflow-hidden bg-[#181C2A] flex items-center justify-center mb-3 shadow-lg">
                         {al.cover_url ? (
@@ -652,7 +652,7 @@ export function SearchView({
                     return (
                       <div
                         key={item.spotify_id}
-                        className="px-3 py-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.04] flex items-center gap-3 transition-colors"
+                        className="px-3 py-2 rounded-md hover:bg-white/[0.08] flex items-center gap-3 transition-colors"
                       >
                         <div className="w-11 h-11 rounded-lg overflow-hidden bg-[#181C2A] shrink-0 flex items-center justify-center">
                           {item.cover_url ? (
@@ -745,7 +745,7 @@ export function SearchView({
                     return (
                       <div
                         key={item.videoId}
-                        className="px-3 py-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.04] flex items-center gap-3 transition-colors"
+                        className="px-3 py-2 rounded-md hover:bg-white/[0.08] flex items-center gap-3 transition-colors"
                       >
                         <div className="w-11 h-11 rounded-lg overflow-hidden bg-[#181818] shrink-0 flex items-center justify-center">
                           {item.thumbnail ? (

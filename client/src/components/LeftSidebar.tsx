@@ -10,6 +10,7 @@ import {
   Plus,
   Search,
 } from 'lucide-react';
+import { resolveMediaUrl } from '../api/client';
 import type { Album, Artist, Playlist, RouteView } from '../types/music';
 import { PlaylistCover } from './PlaylistCover';
 
@@ -46,6 +47,7 @@ export function LeftSidebar({
       id: number;
       title: string;
       subtitle: string;
+      coverUrl?: string;
       gradient: string;
       isCircular?: boolean;
       route: RouteView;
@@ -60,7 +62,8 @@ export function LeftSidebar({
           id: p.id,
           title: p.title,
           subtitle: `Playlist • ${p.owner_name || 'Demo Listener'}`,
-          gradient: 'from-emerald-500/80 to-teal-900',
+          coverUrl: p.cover_url,
+          gradient: 'from-emerald-600/80 to-neutral-900',
           route: { type: 'playlist', id: p.id },
           previewCovers: p.preview_covers,
         })
@@ -75,7 +78,8 @@ export function LeftSidebar({
           id: a.id,
           title: a.title,
           subtitle: `Album • ${a.artist_name || 'Artist'}`,
-          gradient: 'from-indigo-500/80 to-slate-900',
+          coverUrl: a.cover_url,
+          gradient: 'from-neutral-700 to-neutral-900',
           route: { type: 'album', id: a.id },
         })
       );
@@ -89,7 +93,8 @@ export function LeftSidebar({
           id: ar.id,
           title: ar.name,
           subtitle: 'Artist',
-          gradient: 'from-fuchsia-500/80 to-purple-950',
+          coverUrl: ar.avatar_url,
+          gradient: 'from-neutral-700 to-neutral-900',
           isCircular: true,
           route: { type: 'artist', id: ar.id },
         })
@@ -111,13 +116,13 @@ export function LeftSidebar({
     return (
       <aside
         style={{ width }}
-        className="shrink-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl flex flex-col items-center py-3 gap-3 overflow-hidden select-none"
+        className="shrink-0 bg-[#121212] rounded-lg flex flex-col items-center py-3 gap-3 overflow-hidden select-none"
       >
         <button
           type="button"
           onClick={onToggleCollapse}
           title="Expand Your Library"
-          className="w-11 h-11 rounded-lg hover:bg-[#1f1f1f] text-neutral-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+          className="w-11 h-11 rounded-md hover:bg-[#1f1f1f] text-[#b3b3b3] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
         >
           <PanelLeftOpen className="w-5 h-5" />
         </button>
@@ -126,19 +131,17 @@ export function LeftSidebar({
           type="button"
           onClick={onCreatePlaylist}
           title="Create Playlist"
-          className="w-10 h-10 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] text-neutral-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+          className="w-10 h-10 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] text-[#b3b3b3] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
         >
           <Plus className="w-4 h-4" />
         </button>
-
-        <div className="w-8 h-px bg-white/10" />
 
         <div className="flex-1 w-full overflow-y-auto dark-scrollbar flex flex-col items-center gap-2 px-1.5">
           <button
             type="button"
             title="Liked Songs"
             onClick={() => onNavigate({ type: 'likes' })}
-            className="w-11 h-11 shrink-0 rounded-md bg-gradient-to-br from-violet-600 to-indigo-400 flex items-center justify-center hover:scale-105 transition-transform cursor-pointer"
+            className="w-12 h-12 shrink-0 rounded-md bg-gradient-to-br from-violet-700 to-indigo-400 flex items-center justify-center hover:scale-105 transition-transform cursor-pointer"
           >
             <Heart className="w-5 h-5 text-white fill-white" />
           </button>
@@ -149,11 +152,25 @@ export function LeftSidebar({
               type="button"
               title={item.title}
               onClick={() => onNavigate(item.route)}
-              className={`w-11 h-11 shrink-0 bg-gradient-to-br ${item.gradient} flex items-center justify-center hover:scale-105 transition-transform cursor-pointer ${
+              className={`w-12 h-12 shrink-0 overflow-hidden bg-gradient-to-br ${item.gradient} flex items-center justify-center hover:scale-105 transition-transform cursor-pointer ${
                 item.isCircular ? 'rounded-full' : 'rounded-md'
               }`}
             >
-              {item.kind === 'Artist' ? (
+              {item.kind === 'Playlist' ? (
+                <PlaylistCover
+                  coverUrl={item.coverUrl}
+                  previewCovers={item.previewCovers}
+                  alt={item.title}
+                  className="w-12 h-12 rounded-md"
+                  iconClassName="w-4 h-4 text-white/90"
+                />
+              ) : item.coverUrl ? (
+                <img
+                  src={resolveMediaUrl(item.coverUrl)}
+                  alt={item.title}
+                  className="w-full h-full object-cover"
+                />
+              ) : item.kind === 'Artist' ? (
                 <Mic2 className="w-4 h-4 text-white/90" />
               ) : item.kind === 'Album' ? (
                 <Disc3 className="w-4 h-4 text-white/90" />
@@ -170,14 +187,14 @@ export function LeftSidebar({
   return (
     <aside
       style={{ width }}
-      className="shrink-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl flex flex-col overflow-hidden"
+      className="shrink-0 bg-[#121212] rounded-lg flex flex-col overflow-hidden"
     >
       {/* Library Header */}
       <div className="px-4 pt-3.5 pb-2 flex items-center justify-between gap-2 select-none">
         <button
           type="button"
           onClick={onToggleCollapse}
-          className="flex items-center gap-2.5 text-neutral-300 hover:text-white transition-colors cursor-pointer"
+          className="flex items-center gap-2.5 text-[#b3b3b3] hover:text-white transition-colors cursor-pointer"
         >
           <Library className="w-5 h-5" />
           <span className="font-bold text-sm tracking-tight">Your Library</span>
@@ -188,7 +205,7 @@ export function LeftSidebar({
             type="button"
             onClick={onCreatePlaylist}
             title="Create playlist"
-            className="w-8 h-8 rounded-full hover:bg-[#1f1f1f] text-neutral-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-full hover:bg-[#1f1f1f] text-[#b3b3b3] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
           </button>
@@ -196,7 +213,7 @@ export function LeftSidebar({
             type="button"
             onClick={onToggleCollapse}
             title="Collapse Your Library"
-            className="w-8 h-8 rounded-full hover:bg-[#1f1f1f] text-neutral-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-full hover:bg-[#1f1f1f] text-[#b3b3b3] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
           >
             <PanelLeftClose className="w-4 h-4" />
           </button>
@@ -215,7 +232,7 @@ export function LeftSidebar({
               className={`px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                 isActive
                   ? 'bg-white text-black'
-                  : 'bg-[#232323] text-neutral-200 hover:bg-[#2e2e2e]'
+                  : 'bg-[#232323] text-white hover:bg-[#2a2a2a]'
               }`}
             >
               {filter}
@@ -230,7 +247,7 @@ export function LeftSidebar({
           type="button"
           onClick={() => setQuickFilterOpen((prev) => !prev)}
           title="Filter in Your Library"
-          className="w-7 h-7 rounded-full hover:bg-[#1f1f1f] text-neutral-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+          className="w-7 h-7 rounded-full hover:bg-[#1f1f1f] text-[#b3b3b3] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
         >
           <Search className="w-4 h-4" />
         </button>
@@ -242,10 +259,10 @@ export function LeftSidebar({
             onChange={(e) => setQuickQuery(e.target.value)}
             placeholder="Search in Your Library"
             autoFocus
-            className="flex-1 h-7 px-2.5 rounded bg-[#242424] text-xs text-white placeholder:text-neutral-400 outline-none border border-white/10 focus:border-white/25"
+            className="flex-1 h-7 px-2.5 rounded bg-[#242424] text-xs text-white placeholder:text-neutral-400 outline-none"
           />
         ) : (
-          <span className="text-[11px] text-neutral-400 font-medium">Recents</span>
+          <span className="text-[11px] text-[#b3b3b3] font-medium">Recents</span>
         )}
       </div>
 
@@ -256,14 +273,14 @@ export function LeftSidebar({
           onClick={() => onNavigate({ type: 'likes' })}
           className="w-full p-2 rounded-md hover:bg-[#1f1f1f] flex items-center gap-3 text-left transition-colors cursor-pointer group"
         >
-          <div className="w-12 h-12 shrink-0 rounded-md bg-gradient-to-br from-violet-600 to-indigo-300 flex items-center justify-center">
+          <div className="w-12 h-12 shrink-0 rounded-md bg-gradient-to-br from-violet-700 to-indigo-400 flex items-center justify-center">
             <Heart className="w-5 h-5 text-white fill-white" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-white truncate group-hover:text-[var(--accent-color)] transition-colors">
+            <p className="text-sm font-medium text-white truncate">
               Liked Songs
             </p>
-            <p className="text-xs text-neutral-400 truncate">Playlist • Saved favorites</p>
+            <p className="text-xs text-[#b3b3b3] truncate">Playlist • Saved favorites</p>
           </div>
         </button>
 
@@ -276,17 +293,24 @@ export function LeftSidebar({
           >
             {item.kind === 'Playlist' ? (
               <PlaylistCover
+                coverUrl={item.coverUrl}
                 previewCovers={item.previewCovers}
                 alt={item.title}
                 className="w-12 h-12 rounded-md"
               />
             ) : (
               <div
-                className={`w-12 h-12 shrink-0 bg-gradient-to-br ${item.gradient} flex items-center justify-center ${
+                className={`w-12 h-12 shrink-0 overflow-hidden bg-gradient-to-br ${item.gradient} flex items-center justify-center ${
                   item.isCircular ? 'rounded-full' : 'rounded-md'
                 }`}
               >
-                {item.kind === 'Artist' ? (
+                {item.coverUrl ? (
+                  <img
+                    src={resolveMediaUrl(item.coverUrl)}
+                    alt={item.title}
+                    className="w-full h-full object-cover"
+                  />
+                ) : item.kind === 'Artist' ? (
                   <Mic2 className="w-5 h-5 text-white/90" />
                 ) : (
                   <Disc3 className="w-5 h-5 text-white/90" />
@@ -294,10 +318,10 @@ export function LeftSidebar({
               </div>
             )}
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium text-white truncate group-hover:text-[var(--accent-color)] transition-colors">
+              <p className="text-sm font-medium text-white truncate">
                 {item.title}
               </p>
-              <p className="text-xs text-neutral-400 truncate">{item.subtitle}</p>
+              <p className="text-xs text-[#b3b3b3] truncate">{item.subtitle}</p>
             </div>
           </button>
         ))}

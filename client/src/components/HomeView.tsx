@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Disc3, ListMusic, Mic2, Play, Sparkles } from 'lucide-react';
+import { Disc3, Heart, ListMusic, Mic2, Play, Sparkles } from 'lucide-react';
+import { resolveMediaUrl } from '../api/client';
 import type { Album, Artist, Playlist, RouteView } from '../types/music';
 import { PlaylistCover } from './PlaylistCover';
 
@@ -14,13 +15,22 @@ interface HomeViewProps {
 }
 
 const CARD_GRADIENTS = [
-  'from-cyan-500/80 to-slate-900',
-  'from-indigo-500/80 to-slate-950',
-  'from-fuchsia-500/80 to-purple-950',
-  'from-emerald-500/80 to-teal-950',
-  'from-amber-500/80 to-orange-950',
-  'from-rose-500/80 to-red-950',
+  'from-emerald-600/80 to-neutral-900',
+  'from-indigo-600/80 to-neutral-900',
+  'from-fuchsia-600/80 to-neutral-900',
+  'from-teal-600/80 to-neutral-900',
+  'from-amber-600/80 to-neutral-900',
+  'from-rose-600/80 to-neutral-900',
 ];
+
+interface QuickAccessItem {
+  key: string;
+  title: string;
+  coverUrl?: string;
+  previewCovers?: string[];
+  kind: 'likes' | 'playlist' | 'album' | 'artist';
+  route: RouteView;
+}
 
 export function HomeView({
   playlists,
@@ -58,39 +68,52 @@ export function HomeView({
     );
   }, [albums, query]);
 
-  const spotlightItem = useMemo(() => {
-    if (filteredPlaylists.length > 0) {
-      const p = filteredPlaylists[0];
-      return {
-        badge: 'Featured Playlist',
-        title: p.title,
-        subtitle: p.description || `Curated by ${p.owner_name || 'SonicStream'}`,
-        route: { type: 'playlist', id: p.id } as RouteView,
-        kind: 'playlist' as const,
-      };
+  const quickAccessItems = useMemo(() => {
+    const items: QuickAccessItem[] = [
+      {
+        key: 'qa-likes',
+        title: 'Liked Songs',
+        kind: 'likes',
+        route: { type: 'likes' },
+      },
+    ];
+
+    for (const pl of filteredPlaylists) {
+      if (items.length >= 8) break;
+      items.push({
+        key: `qa-pl-${pl.id}`,
+        title: pl.title,
+        coverUrl: pl.cover_url,
+        previewCovers: pl.preview_covers,
+        kind: 'playlist',
+        route: { type: 'playlist', id: pl.id },
+      });
     }
-    if (filteredAlbums.length > 0 && activePill !== 'All') {
-      const a = filteredAlbums[0];
-      return {
-        badge: 'Featured Album',
-        title: a.title,
-        subtitle: `${a.artist_name || 'Artist'}${a.release_year ? ` • ${a.release_year}` : ''}`,
-        route: { type: 'album', id: a.id } as RouteView,
-        kind: 'album' as const,
-      };
+
+    for (const al of filteredAlbums) {
+      if (items.length >= 8) break;
+      items.push({
+        key: `qa-al-${al.id}`,
+        title: al.title,
+        coverUrl: al.cover_url,
+        kind: 'album',
+        route: { type: 'album', id: al.id },
+      });
     }
-    if (filteredAlbums.length > 0) {
-      const a = filteredAlbums[0];
-      return {
-        badge: 'Featured Album',
-        title: a.title,
-        subtitle: `${a.artist_name || 'Artist'}${a.release_year ? ` • ${a.release_year}` : ''}`,
-        route: { type: 'album', id: a.id } as RouteView,
-        kind: 'album' as const,
-      };
+
+    for (const ar of filteredArtists) {
+      if (items.length >= 8) break;
+      items.push({
+        key: `qa-ar-${ar.id}`,
+        title: ar.name,
+        coverUrl: ar.avatar_url,
+        kind: 'artist',
+        route: { type: 'artist', id: ar.id },
+      });
     }
-    return null;
-  }, [filteredPlaylists, filteredAlbums, activePill]);
+
+    return items.slice(0, 8);
+  }, [filteredPlaylists, filteredAlbums, filteredArtists]);
 
   const hasAnyContent =
     filteredPlaylists.length > 0 ||
@@ -98,10 +121,10 @@ export function HomeView({
     filteredAlbums.length > 0;
 
   return (
-    <main className="flex-1 min-w-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl overflow-y-auto dark-scrollbar relative">
-      <div className="bg-gradient-to-b from-cyan-950/35 via-transparent to-transparent px-6 pt-5 pb-10 min-h-full">
+    <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar relative">
+      <div className="bg-gradient-to-b from-[#1e3264]/35 via-[#121212]/60 to-[#121212] px-6 pt-4 pb-10 min-h-full">
         {/* Top Filter Pills */}
-        <div className="flex items-center gap-2 mb-6 select-none">
+        <div className="flex items-center gap-2 mb-5 select-none">
           {(['All', 'Music'] as const).map((pill) => {
             const active = activePill === pill;
             return (
@@ -111,10 +134,9 @@ export function HomeView({
                 onClick={() => setActivePill(pill)}
                 className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                   active
-                    ? 'text-black'
+                    ? 'bg-white text-black'
                     : 'bg-white/[0.08] text-white hover:bg-white/[0.14]'
                 }`}
-                style={active ? { backgroundColor: 'var(--accent-color)' } : undefined}
               >
                 {pill}
               </button>
@@ -124,11 +146,15 @@ export function HomeView({
 
         {isLoading ? (
           <div className="space-y-6 animate-pulse">
-            <div className="h-44 rounded-2xl bg-white/5" />
-            <div className="h-44 rounded-2xl bg-white/5" />
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <div key={idx} className="h-14 rounded-md bg-white/5" />
+              ))}
+            </div>
+            <div className="h-48 rounded-lg bg-white/5" />
           </div>
         ) : error ? (
-          <div className="rounded-2xl bg-[#141927]/90 border border-white/[0.08] p-8 text-center max-w-md mx-auto mt-12">
+          <div className="rounded-lg bg-[#181818] p-8 text-center max-w-md mx-auto mt-12">
             <Sparkles className="w-8 h-8 mx-auto mb-3" style={{ color: 'var(--accent-color)' }} />
             <h2 className="text-base font-bold text-white mb-1">
               Unable to reach SonicStream server
@@ -136,74 +162,79 @@ export function HomeView({
             <p className="text-xs text-neutral-400">{error}</p>
           </div>
         ) : !hasAnyContent ? (
-          <div className="rounded-2xl bg-[#141927]/90 border border-white/[0.08] p-10 text-center max-w-md mx-auto mt-12">
+          <div className="rounded-lg bg-[#181818] p-10 text-center max-w-md mx-auto mt-12">
             <ListMusic className="w-9 h-9 text-neutral-400 mx-auto mb-3" />
             <h2 className="text-base font-bold text-white mb-1">
               Nothing matches your view yet
             </h2>
             <p className="text-xs text-neutral-400">
-              Try clearing your search filter or upload new music to populate your home shelves.
+              Try clearing your search filter or search any song or artist above.
             </p>
           </div>
         ) : (
           <div className="space-y-8">
-            {/* Featured Spotlight Banner */}
-            {spotlightItem && (
-              <section>
-                <div className="relative overflow-hidden rounded-2xl border border-white/[0.09] bg-gradient-to-r from-[#162033]/90 via-[#121827]/90 to-[#0d111c]/90 p-6 shadow-2xl">
-                  <div
-                    className="absolute -right-12 -top-12 w-64 h-64 rounded-full blur-3xl opacity-25 pointer-events-none"
-                    style={{ backgroundColor: 'var(--accent-color)' }}
-                  />
-                  <div className="relative z-10 flex flex-col sm:flex-row items-start sm:items-center gap-6">
-                    <div className="w-28 h-28 sm:w-32 sm:h-32 shrink-0 rounded-2xl bg-gradient-to-br from-cyan-500/80 to-slate-900 border border-white/10 shadow-xl flex items-center justify-center">
-                      {spotlightItem.kind === 'album' ? (
-                        <Disc3 className="w-12 h-12 text-white/90" />
-                      ) : (
-                        <ListMusic className="w-12 h-12 text-white/90" />
-                      )}
-                    </div>
-
-                    <div className="min-w-0 flex-1">
-                      <span
-                        className="inline-block text-[11px] font-bold uppercase tracking-widest mb-1.5"
-                        style={{ color: 'var(--accent-color)' }}
-                      >
-                        {spotlightItem.badge}
-                      </span>
-                      <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white truncate">
-                        {spotlightItem.title}
-                      </h1>
-                      <p className="text-sm text-neutral-300 mt-1.5 line-clamp-2 max-w-xl">
-                        {spotlightItem.subtitle}
-                      </p>
-
-                      <div className="mt-4 flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => onNavigate(spotlightItem.route)}
-                          className="h-10 px-5 rounded-full text-xs font-bold text-black flex items-center gap-2 hover:scale-[1.03] transition-transform shadow-lg cursor-pointer"
-                          style={{ backgroundColor: 'var(--accent-color)' }}
-                        >
-                          <Play className="w-4 h-4 fill-black" />
-                          <span>Open Spotlight</span>
-                        </button>
+            {/* Authentic Spotify 2x4 Quick-Access Grid */}
+            {quickAccessItems.length > 0 && (
+              <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {quickAccessItems.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => onNavigate(item.route)}
+                    className="h-14 rounded-md bg-white/[0.07] hover:bg-white/[0.16] overflow-hidden flex items-center gap-3 pr-3 text-left transition-colors group cursor-pointer"
+                  >
+                    {item.kind === 'likes' ? (
+                      <div className="w-14 h-14 shrink-0 bg-gradient-to-br from-violet-700 to-indigo-400 flex items-center justify-center shadow-md">
+                        <Heart className="w-5 h-5 text-white fill-white" />
                       </div>
-                    </div>
-                  </div>
-                </div>
+                    ) : item.kind === 'playlist' ? (
+                      <PlaylistCover
+                        coverUrl={item.coverUrl}
+                        previewCovers={item.previewCovers}
+                        alt={item.title}
+                        className="w-14 h-14 shrink-0 shadow-md"
+                        iconClassName="w-5 h-5 text-white/90"
+                      />
+                    ) : (
+                      <div className="w-14 h-14 shrink-0 bg-[#282828] overflow-hidden flex items-center justify-center shadow-md">
+                        {item.coverUrl ? (
+                          <img
+                            src={resolveMediaUrl(item.coverUrl)}
+                            alt={item.title}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : item.kind === 'artist' ? (
+                          <Mic2 className="w-5 h-5 text-white/80" />
+                        ) : (
+                          <Disc3 className="w-5 h-5 text-white/80" />
+                        )}
+                      </div>
+                    )}
+
+                    <span className="text-xs sm:text-sm font-bold text-white truncate flex-1">
+                      {item.title}
+                    </span>
+
+                    <span
+                      className="w-9 h-9 shrink-0 rounded-full text-black flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all shadow-lg"
+                      style={{ backgroundColor: 'var(--accent-color)' }}
+                    >
+                      <Play className="w-4 h-4 fill-black ml-0.5" />
+                    </span>
+                  </button>
+                ))}
               </section>
             )}
 
-            {/* Circular Artists Shelf */}
+            {/* Circular Artists Shelf (Borderless) */}
             {filteredArtists.length > 0 && (
               <section>
                 <div className="flex items-center justify-between mb-3">
-                  <h2 className="text-lg font-bold text-white tracking-tight">
-                    Popular Artists
+                  <h2 className="text-xl font-bold text-white tracking-tight">
+                    Popular artists
                   </h2>
                 </div>
-                <div className="flex gap-4 overflow-x-auto dark-scrollbar pb-2">
+                <div className="flex gap-2 overflow-x-auto dark-scrollbar pb-2 -mx-2 px-2">
                   {filteredArtists.map((artist, idx) => {
                     const gradient =
                       CARD_GRADIENTS[(idx + 2) % CARD_GRADIENTS.length];
@@ -212,25 +243,33 @@ export function HomeView({
                         key={artist.id}
                         type="button"
                         onClick={() => onNavigate({ type: 'artist', id: artist.id })}
-                        className="w-40 shrink-0 p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.05] transition-colors text-left group cursor-pointer"
+                        className="w-44 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] transition-colors text-left group cursor-pointer"
                       >
                         <div className="relative mb-3">
                           <div
-                            className={`w-full aspect-square rounded-full bg-gradient-to-br ${gradient} flex items-center justify-center shadow-lg`}
+                            className={`w-full aspect-square rounded-full overflow-hidden bg-gradient-to-br ${gradient} flex items-center justify-center shadow-[0_8px_24px_rgba(0,0,0,0.5)]`}
                           >
-                            <Mic2 className="w-10 h-10 text-white/90" />
+                            {artist.avatar_url ? (
+                              <img
+                                src={resolveMediaUrl(artist.avatar_url)}
+                                alt={artist.name}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Mic2 className="w-10 h-10 text-white/90" />
+                            )}
                           </div>
                           <span
-                            className="w-10 h-10 rounded-full text-black flex items-center justify-center absolute right-1 bottom-1 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
+                            className="w-11 h-11 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
                             style={{ backgroundColor: 'var(--accent-color)' }}
                           >
-                            <Play className="w-4 h-4 fill-black ml-0.5" />
+                            <Play className="w-5 h-5 fill-black ml-0.5" />
                           </span>
                         </div>
-                        <p className="text-sm font-semibold text-white truncate">
+                        <p className="text-sm font-bold text-white truncate">
                           {artist.name}
                         </p>
-                        <p className="text-xs text-neutral-400 mt-0.5">Artist</p>
+                        <p className="text-xs text-[#a7a7a7] mt-1">Artist</p>
                       </button>
                     );
                   })}
@@ -238,49 +277,47 @@ export function HomeView({
               </section>
             )}
 
-            {/* Square Albums & Playlists Shelf */}
+            {/* Square Albums & Playlists Shelf (Borderless) */}
             {(filteredAlbums.length > 0 || filteredPlaylists.length > 0) && (
               <section>
                 <div className="flex items-center justify-between mb-3">
-                  <h2 className="text-lg font-bold text-white tracking-tight">
-                    Albums &amp; Playlists
+                  <h2 className="text-xl font-bold text-white tracking-tight">
+                    Albums &amp; playlists
                   </h2>
                 </div>
-                <div className="flex gap-4 overflow-x-auto dark-scrollbar pb-2">
-                  {filteredPlaylists.map((playlist) => {
-                    return (
-                      <button
-                        key={`shelf-pl-${playlist.id}`}
-                        type="button"
-                        onClick={() =>
-                          onNavigate({ type: 'playlist', id: playlist.id })
-                        }
-                        className="w-44 shrink-0 p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.05] transition-colors text-left group cursor-pointer"
-                      >
-                        <div className="relative mb-3">
-                          <PlaylistCover
-                            coverUrl={playlist.cover_url}
-                            previewCovers={playlist.preview_covers}
-                            alt={playlist.title}
-                            className="w-full aspect-square rounded-lg shadow-lg"
-                            iconClassName="w-10 h-10 text-white/90"
-                          />
-                          <span
-                            className="w-10 h-10 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
-                            style={{ backgroundColor: 'var(--accent-color)' }}
-                          >
-                            <Play className="w-4 h-4 fill-black ml-0.5" />
-                          </span>
-                        </div>
-                        <p className="text-sm font-semibold text-white truncate">
-                          {playlist.title}
-                        </p>
-                        <p className="text-xs text-neutral-400 truncate mt-0.5">
-                          {playlist.description || 'Playlist'}
-                        </p>
-                      </button>
-                    );
-                  })}
+                <div className="flex gap-2 overflow-x-auto dark-scrollbar pb-2 -mx-2 px-2">
+                  {filteredPlaylists.map((playlist) => (
+                    <button
+                      key={`shelf-pl-${playlist.id}`}
+                      type="button"
+                      onClick={() =>
+                        onNavigate({ type: 'playlist', id: playlist.id })
+                      }
+                      className="w-44 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] transition-colors text-left group cursor-pointer"
+                    >
+                      <div className="relative mb-3">
+                        <PlaylistCover
+                          coverUrl={playlist.cover_url}
+                          previewCovers={playlist.preview_covers}
+                          alt={playlist.title}
+                          className="w-full aspect-square rounded-md shadow-[0_8px_24px_rgba(0,0,0,0.5)]"
+                          iconClassName="w-10 h-10 text-white/90"
+                        />
+                        <span
+                          className="w-11 h-11 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
+                          style={{ backgroundColor: 'var(--accent-color)' }}
+                        >
+                          <Play className="w-5 h-5 fill-black ml-0.5" />
+                        </span>
+                      </div>
+                      <p className="text-sm font-bold text-white truncate">
+                        {playlist.title}
+                      </p>
+                      <p className="text-xs text-[#a7a7a7] truncate mt-1">
+                        {playlist.description || 'Playlist'}
+                      </p>
+                    </button>
+                  ))}
 
                   {filteredAlbums.map((album, idx) => {
                     const gradient =
@@ -290,27 +327,35 @@ export function HomeView({
                         key={`shelf-al-${album.id}`}
                         type="button"
                         onClick={() => onNavigate({ type: 'album', id: album.id })}
-                        className="w-44 shrink-0 p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.05] transition-colors text-left group cursor-pointer"
+                        className="w-44 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] transition-colors text-left group cursor-pointer"
                       >
                         <div className="relative mb-3">
                           <div
-                            className={`w-full aspect-square rounded-lg bg-gradient-to-br ${gradient} flex items-center justify-center shadow-lg`}
+                            className={`w-full aspect-square rounded-md overflow-hidden bg-gradient-to-br ${gradient} flex items-center justify-center shadow-[0_8px_24px_rgba(0,0,0,0.5)]`}
                           >
-                            <Disc3 className="w-10 h-10 text-white/90" />
+                            {album.cover_url ? (
+                              <img
+                                src={resolveMediaUrl(album.cover_url)}
+                                alt={album.title}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Disc3 className="w-10 h-10 text-white/90" />
+                            )}
                           </div>
                           <span
-                            className="w-10 h-10 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
+                            className="w-11 h-11 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
                             style={{ backgroundColor: 'var(--accent-color)' }}
                           >
-                            <Play className="w-4 h-4 fill-black ml-0.5" />
+                            <Play className="w-5 h-5 fill-black ml-0.5" />
                           </span>
                         </div>
-                        <p className="text-sm font-semibold text-white truncate">
+                        <p className="text-sm font-bold text-white truncate">
                           {album.title}
                         </p>
-                        <p className="text-xs text-neutral-400 truncate mt-0.5">
+                        <p className="text-xs text-[#a7a7a7] truncate mt-1">
+                          {album.release_year ? `${album.release_year} • ` : ''}
                           {album.artist_name || 'Album'}
-                          {album.release_year ? ` • ${album.release_year}` : ''}
                         </p>
                       </button>
                     );

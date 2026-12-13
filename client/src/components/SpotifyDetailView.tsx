@@ -116,7 +116,7 @@ export function SpotifyDetailView({
 
   if (loading) {
     return (
-      <main className="flex-1 min-w-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl overflow-y-auto dark-scrollbar p-6 space-y-6 animate-pulse">
+      <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar p-6 space-y-6 animate-pulse">
         <div className="flex items-end gap-6">
           <div className="w-44 h-44 rounded-2xl bg-white/10 shrink-0" />
           <div className="space-y-3 flex-1">
@@ -136,8 +136,8 @@ export function SpotifyDetailView({
 
   if (error) {
     return (
-      <main className="flex-1 min-w-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl overflow-y-auto dark-scrollbar p-6 flex items-center justify-center">
-        <div className="rounded-2xl bg-[#181C2A] border border-white/10 p-8 max-w-md text-center space-y-2">
+      <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar p-6 flex items-center justify-center">
+        <div className="rounded-lg bg-[#181818] p-8 max-w-md text-center space-y-2">
           <h2 className="text-base font-bold text-white">Unable to load Spotify view</h2>
           <p className="text-xs text-neutral-400">{error}</p>
         </div>
@@ -150,11 +150,11 @@ export function SpotifyDetailView({
     const firstTop = topTracks[0];
 
     return (
-      <main className="flex-1 min-w-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl overflow-y-auto dark-scrollbar">
+      <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar">
         {/* Hero Header */}
-        <div className="relative px-6 pt-8 pb-6 bg-gradient-to-b from-cyan-900/45 via-[#141A2B]/80 to-transparent">
+        <div className="relative px-6 pt-8 pb-6 bg-gradient-to-b from-[#1e3264]/45 via-[#121212]/75 to-transparent">
           <div className="flex flex-col sm:flex-row items-start sm:items-end gap-6">
-            <div className="w-44 h-44 rounded-full overflow-hidden bg-[#181C2A] shadow-2xl ring-2 ring-white/15 shrink-0 flex items-center justify-center">
+            <div className="w-44 h-44 rounded-full overflow-hidden bg-[#282828] shadow-[0_8px_24px_rgba(0,0,0,0.5)] shrink-0 flex items-center justify-center">
               {artist.avatar_url ? (
                 <img
                   src={artist.avatar_url}
@@ -231,7 +231,7 @@ export function SpotifyDetailView({
                     <div
                       key={item.spotify_id}
                       onClick={() => handlePlaySpotifyItem(item, artist.name)}
-                      className="px-3 py-2 rounded-xl hover:bg-white/[0.08] flex items-center gap-3.5 group cursor-pointer transition-colors"
+                      className="px-3 py-2 rounded-md hover:bg-white/[0.08] flex items-center gap-3.5 group cursor-pointer transition-colors"
                     >
                       <div className="w-6 text-center text-xs font-mono text-neutral-400 shrink-0">
                         {isRowLoading ? (
@@ -304,9 +304,9 @@ export function SpotifyDetailView({
                     onClick={() =>
                       onNavigate({ type: 'spotify-album', spotifyId: al.spotify_id })
                     }
-                    className="p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.05] text-left transition-colors group cursor-pointer"
+                    className="p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
                   >
-                    <div className="w-full aspect-square rounded-lg overflow-hidden bg-[#181C2A] mb-3 shadow-lg">
+                    <div className="w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-3 shadow-[0_8px_24px_rgba(0,0,0,0.5)]">
                       {al.cover_url ? (
                         <img
                           src={al.cover_url}
@@ -341,9 +341,9 @@ export function SpotifyDetailView({
                     onClick={() =>
                       onNavigate({ type: 'spotify-album', spotifyId: sg.spotify_id })
                     }
-                    className="p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.05] text-left transition-colors group cursor-pointer"
+                    className="p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
                   >
-                    <div className="w-full aspect-square rounded-lg overflow-hidden bg-[#181C2A] mb-3 shadow-lg">
+                    <div className="w-full aspect-square rounded-md overflow-hidden bg-[#282828] mb-3 shadow-[0_8px_24px_rgba(0,0,0,0.5)]">
                       {sg.cover_url ? (
                         <img
                           src={sg.cover_url}
@@ -375,10 +375,10 @@ export function SpotifyDetailView({
     const firstTrack = tracks[0];
 
     return (
-      <main className="flex-1 min-w-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl overflow-y-auto dark-scrollbar">
-        <div className="px-6 pt-8 pb-6 bg-gradient-to-b from-indigo-900/45 via-[#141A2B]/80 to-transparent">
+      <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar">
+        <div className="px-6 pt-8 pb-6 bg-gradient-to-b from-[#1e3264]/45 via-[#121212]/75 to-transparent">
           <div className="flex flex-col sm:flex-row items-start sm:items-end gap-6">
-            <div className="w-44 h-44 rounded-xl overflow-hidden bg-[#181C2A] shadow-2xl ring-1 ring-white/15 shrink-0 flex items-center justify-center">
+            <div className="w-44 h-44 rounded-md overflow-hidden bg-[#282828] shadow-[0_8px_24px_rgba(0,0,0,0.5)] shrink-0 flex items-center justify-center">
               {album.cover_url ? (
                 <img
                   src={album.cover_url}
@@ -467,7 +467,7 @@ export function SpotifyDetailView({
                 <div
                   key={item.spotify_id}
                   onClick={() => handlePlaySpotifyItem(item, album.title)}
-                  className="grid grid-cols-[28px_1fr_56px] gap-3 items-center px-3 py-2.5 rounded-xl hover:bg-white/[0.08] group cursor-pointer transition-colors"
+                  className="grid grid-cols-[28px_1fr_56px] gap-3 items-center px-3 py-2.5 rounded-md hover:bg-white/[0.08] group cursor-pointer transition-colors"
                 >
                   <div className="text-center text-xs font-mono text-neutral-400">
                     {isRowLoading ? (

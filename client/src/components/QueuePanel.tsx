@@ -36,7 +36,7 @@ export function QueuePanel() {
           animate={{ x: 0 }}
           exit={{ x: '100%' }}
           transition={{ type: 'spring', damping: 28, stiffness: 280 }}
-          className="fixed right-2.5 top-16 bottom-24 w-80 max-w-[90vw] z-45 bg-[#10141F]/95 backdrop-blur-xl border border-white/[0.1] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+          className="fixed right-2 top-16 bottom-22 w-80 max-w-[90vw] z-45 bg-[#181818] rounded-lg shadow-2xl flex flex-col overflow-hidden"
         >
           {/* Header with Queue / Recently played tabs */}
           <div className="px-4 pt-3 border-b border-white/10 flex items-center justify-between shrink-0">

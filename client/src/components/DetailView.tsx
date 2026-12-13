@@ -4,6 +4,7 @@ import {
   Clock,
   Disc3,
   Heart,
+  Loader2,
   Mic2,
   MoreHorizontal,
   Pencil,
@@ -60,6 +61,7 @@ export function DetailView({
     toggleShuffle,
     isMixingEnabled,
     setMixingEnabled,
+    loadingSpotifyId,
   } = usePlayer();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -224,11 +226,11 @@ export function DetailView({
   }
 
   return (
-    <main className="flex-1 min-w-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl overflow-y-auto dark-scrollbar">
+    <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar">
       {loading ? (
         <div className="p-8 space-y-4 animate-pulse">
-          <div className="h-44 rounded-xl bg-white/5" />
-          <div className="h-64 rounded-xl bg-white/5" />
+          <div className="h-44 rounded-lg bg-white/5" />
+          <div className="h-64 rounded-lg bg-white/5" />
         </div>
       ) : error ? (
         <div className="p-8 text-center text-sm text-red-300">{error}</div>
@@ -236,7 +238,7 @@ export function DetailView({
         <div
           className="min-h-full"
           style={{
-            background: `linear-gradient(180deg, ${ambientColor}38 0%, rgba(16,20,31,0) 38%, rgba(16,20,31,0) 100%)`,
+            background: `linear-gradient(180deg, ${ambientColor}40 0%, rgba(18,18,18,0) 36%, rgba(18,18,18,0) 100%)`,
           }}
         >
           {/* Header */}
@@ -420,15 +422,21 @@ export function DetailView({
                   </span>
                 </div>
 
-                <div className="divide-y divide-white/5 mt-1">
+                <div className="mt-1 space-y-0.5">
                   {tracks.map((track, idx) => {
-                    const isActive = currentTrack?.id === track.id;
+                    const isRowLoading =
+                      Boolean(track.spotify_id) && loadingSpotifyId === track.spotify_id;
+                    const isActive =
+                      currentTrack?.id === track.id ||
+                      (Boolean(track.spotify_id) &&
+                        currentTrack?.spotify_id === track.spotify_id);
                     const showAutoMixPill =
                       route.type === 'playlist' && isMixingEnabled && idx < tracks.length - 1;
                     return (
-                      <div key={track.id}>
+                      <div key={`${track.id}-${track.spotify_id || idx}`}>
                         <div
                           onContextMenu={(e) => {
+                            if (track.id < 0) return;
                             e.preventDefault();
                             onOpenContextMenu(
                               track,
@@ -437,31 +445,46 @@ export function DetailView({
                               isOwner && playlist ? playlist.id : undefined
                             );
                           }}
-                          className="w-full grid grid-cols-[40px_1fr_1fr_110px] gap-4 px-3 py-2.5 rounded-md hover:bg-white/10 items-center text-left group transition-colors"
+                          className="w-full grid grid-cols-[40px_1fr_1fr_110px] gap-4 px-3 py-2 rounded-md hover:bg-white/[0.08] items-center text-left group transition-colors"
                         >
                           <button
                             type="button"
                             onClick={() => onPlayTrack(track, tracks, title)}
-                            className="text-center text-xs group-hover:hidden cursor-pointer flex items-center justify-center"
+                            className={`text-center text-xs cursor-pointer flex items-center justify-center ${
+                              isRowLoading ? '' : 'group-hover:hidden'
+                            }`}
                             style={{
                               color: isActive ? 'var(--accent-color)' : undefined,
                             }}
                           >
-                            {isActive && isPlaying ? (
+                            {isRowLoading ? (
+                              <Loader2
+                                className="w-4 h-4 animate-spin"
+                                style={{ color: 'var(--accent-color)' }}
+                              />
+                            ) : isActive && isPlaying ? (
                               <AudioLines className="w-4 h-4 animate-pulse" />
                             ) : (
-                              <span className={isActive ? 'font-mono font-bold' : 'font-mono text-neutral-400'}>
+                              <span
+                                className={
+                                  isActive
+                                    ? 'font-mono font-bold'
+                                    : 'font-mono text-neutral-400'
+                                }
+                              >
                                 {idx + 1}
                               </span>
                             )}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => onPlayTrack(track, tracks, title)}
-                            className="hidden group-hover:flex justify-center text-white cursor-pointer"
-                          >
-                            <Play className="w-3.5 h-3.5 fill-white" />
-                          </button>
+                          {!isRowLoading && (
+                            <button
+                              type="button"
+                              onClick={() => onPlayTrack(track, tracks, title)}
+                              className="hidden group-hover:flex justify-center text-white cursor-pointer"
+                            >
+                              <Play className="w-3.5 h-3.5 fill-white" />
+                            </button>
+                          )}
 
                           <button
                             type="button"
@@ -477,7 +500,13 @@ export function DetailView({
                               {track.title}
                             </p>
                             <p className="text-xs text-neutral-400 truncate">
-                              {track.artist_name || artist?.name || 'Artist'}
+                              {isRowLoading ? (
+                                <span style={{ color: 'var(--accent-color)' }}>
+                                  Loading full track...
+                                </span>
+                              ) : (
+                                track.artist_name || artist?.name || 'Artist'
+                              )}
                             </p>
                           </button>
 
@@ -503,21 +532,25 @@ export function DetailView({
                             <span className="text-xs font-mono text-neutral-400 tabular-nums w-9 text-right">
                               {formatDuration(track.duration_sec)}
                             </span>
-                            <button
-                              type="button"
-                              onClick={(e) =>
-                                onOpenContextMenu(
-                                  track,
-                                  e.clientX,
-                                  e.clientY,
-                                  isOwner && playlist ? playlist.id : undefined
-                                )
-                              }
-                              title="More options"
-                              className="p-1 text-neutral-400 hover:text-white cursor-pointer"
-                            >
-                              <MoreHorizontal className="w-4 h-4" />
-                            </button>
+                            {track.id > 0 ? (
+                              <button
+                                type="button"
+                                onClick={(e) =>
+                                  onOpenContextMenu(
+                                    track,
+                                    e.clientX,
+                                    e.clientY,
+                                    isOwner && playlist ? playlist.id : undefined
+                                  )
+                                }
+                                title="More options"
+                                className="p-1 text-neutral-400 hover:text-white cursor-pointer"
+                              >
+                                <MoreHorizontal className="w-4 h-4" />
+                              </button>
+                            ) : (
+                              <span className="w-6" />
+                            )}
                           </div>
                         </div>
 
@@ -543,20 +576,34 @@ export function DetailView({
             {/* Artist Discography */}
             {route.type === 'artist' && artistAlbums.length > 0 && (
               <section className="mt-8">
-                <h2 className="text-lg font-bold text-white mb-3">Discography</h2>
-                <div className="flex gap-4 overflow-x-auto dark-scrollbar pb-2">
+                <h2 className="text-xl font-bold text-white mb-3">Discography</h2>
+                <div className="flex gap-2 overflow-x-auto dark-scrollbar pb-2 -mx-2 px-2">
                   {artistAlbums.map((al) => (
                     <button
-                      key={al.id}
+                      key={`${al.id}-${al.spotify_id || al.title}`}
                       type="button"
-                      onClick={() => onNavigate({ type: 'album', id: al.id })}
-                      className="w-40 shrink-0 p-3 rounded-lg bg-[#181818] hover:bg-[#242424] text-left transition-colors cursor-pointer"
+                      onClick={() => {
+                        if (al.id > 0) {
+                          onNavigate({ type: 'album', id: al.id });
+                        } else if (al.spotify_id) {
+                          onNavigate({ type: 'spotify-album', spotifyId: al.spotify_id });
+                        }
+                      }}
+                      className="w-44 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] text-left transition-colors cursor-pointer group"
                     >
-                      <div className="w-full aspect-square rounded-md bg-gradient-to-br from-indigo-500/80 to-slate-900 flex items-center justify-center mb-2.5">
-                        <Disc3 className="w-8 h-8 text-white/90" />
+                      <div className="w-full aspect-square rounded-md overflow-hidden bg-gradient-to-br from-neutral-700 to-neutral-900 flex items-center justify-center mb-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.5)]">
+                        {al.cover_url ? (
+                          <img
+                            src={resolveMediaUrl(al.cover_url)}
+                            alt={al.title}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        ) : (
+                          <Disc3 className="w-8 h-8 text-white/90" />
+                        )}
                       </div>
-                      <p className="text-sm font-semibold text-white truncate">{al.title}</p>
-                      <p className="text-xs text-neutral-400 mt-0.5">
+                      <p className="text-sm font-bold text-white truncate">{al.title}</p>
+                      <p className="text-xs text-[#a7a7a7] mt-0.5">
                         {al.release_year || 'Album'}
                       </p>
                     </button>

@@ -166,9 +166,9 @@ export function TopBar({
           onClick={onBack}
           disabled={!canGoBack}
           title="Back"
-          className={`w-8 h-8 rounded-full bg-[#10141F]/80 border border-white/[0.07] flex items-center justify-center transition-colors ${
+          className={`w-8 h-8 rounded-full bg-[#1f1f1f] flex items-center justify-center transition-colors ${
             canGoBack
-              ? 'text-neutral-200 hover:bg-[#192033] hover:text-white cursor-pointer'
+              ? 'text-neutral-200 hover:bg-[#2a2a2a] hover:text-white cursor-pointer'
               : 'text-neutral-600 cursor-not-allowed'
           }`}
         >
@@ -179,9 +179,9 @@ export function TopBar({
           onClick={onForward}
           disabled={!canGoForward}
           title="Forward"
-          className={`w-8 h-8 rounded-full bg-[#10141F]/80 border border-white/[0.07] flex items-center justify-center transition-colors ${
+          className={`w-8 h-8 rounded-full bg-[#1f1f1f] flex items-center justify-center transition-colors ${
             canGoForward
-              ? 'text-neutral-200 hover:bg-[#192033] hover:text-white cursor-pointer'
+              ? 'text-neutral-200 hover:bg-[#2a2a2a] hover:text-white cursor-pointer'
               : 'text-neutral-600 cursor-not-allowed'
           }`}
         >
@@ -195,7 +195,7 @@ export function TopBar({
           type="button"
           onClick={onHomeClick}
           title="Home"
-          className="w-10 h-10 shrink-0 rounded-full bg-[#10141F]/80 hover:bg-[#192033] border border-white/[0.07] hover:scale-105 text-white flex items-center justify-center transition-all cursor-pointer"
+          className="w-10 h-10 shrink-0 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] hover:scale-105 text-white flex items-center justify-center transition-all cursor-pointer"
         >
           <Home className="w-5 h-5" />
         </button>
@@ -222,7 +222,7 @@ export function TopBar({
               }
             }}
             placeholder="What do you want to play?"
-            className="w-full h-10 pl-10 pr-9 rounded-full bg-[#10141F]/85 hover:bg-[#161D2E] focus:bg-[#161D2E] text-sm text-white placeholder:text-neutral-400 border border-white/[0.08] focus:border-[var(--accent-color)]/60 outline-none transition-all backdrop-blur-md"
+            className="w-full h-10 pl-10 pr-9 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] focus:bg-[#242424] text-sm text-white placeholder:text-[#b3b3b3] focus:ring-2 focus:ring-white outline-none transition-all"
           />
           {searchQuery && (
             <button
@@ -240,7 +240,7 @@ export function TopBar({
 
           {/* Autocomplete Dropdown */}
           {dropdownOpen && searchQuery.trim() && (
-            <div className="absolute left-0 right-0 mt-2 rounded-xl bg-[#242424] border border-white/10 shadow-2xl overflow-hidden z-50">
+            <div className="absolute left-0 right-0 mt-2 rounded-lg bg-[#282828] shadow-2xl overflow-hidden z-50">
               {!hasSuggestions ? (
                 <div className="px-4 py-3 text-xs text-neutral-400">
                   No quick matches for &ldquo;{searchQuery.trim()}&rdquo;

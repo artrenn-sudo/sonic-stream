@@ -30,6 +30,9 @@ function parseEnvFile(filePath) {
 
 function loadServerEnv() {
   parseEnvFile(path.join(__dirname, '..', '.env'));
+  if (process.resourcesPath) {
+    parseEnvFile(path.join(process.resourcesPath, 'server-env', '.env'));
+  }
   if (DATA_ROOT) {
     parseEnvFile(path.join(DATA_ROOT, '.env'));
   }
@@ -212,10 +215,82 @@ async function getSpotifyAlbumDetail(spotifyId) {
   return { album, tracks };
 }
 
+function normalizeName(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/\s*[-–—]\s*(the\s+\d+\w*\s+(mini\s+)?album|single|ep).*$/i, '')
+    .replace(/\s*\((deluxe|remastered|special|expanded)[^)]*\)/gi, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+async function findSpotifyArtistByName(name) {
+  const { configured } = getCredentials();
+  const clean = String(name || '').trim();
+  if (!configured || !clean) return null;
+
+  const data = await spotifyGet(
+    `/search?q=${encodeURIComponent(clean)}&type=artist&limit=5`
+  );
+  const items = (data.artists?.items || []).map(mapSpotifyArtist);
+  if (items.length === 0) return null;
+
+  const target = clean.toLowerCase();
+  return (
+    items.find((a) => a.name.toLowerCase() === target) ||
+    items.find((a) => normalizeName(a.name) === normalizeName(clean)) ||
+    items[0]
+  );
+}
+
+async function findSpotifyAlbumByTitle(title, artistName = '') {
+  const { configured } = getCredentials();
+  const cleanTitle = String(title || '').trim();
+  const cleanArtist = String(artistName || '').trim();
+  if (!configured || !cleanTitle) return null;
+
+  const strippedTitle = cleanTitle
+    .replace(/\s*[-–—]\s*(the\s+\d+\w*\s+(mini\s+)?album|single|ep).*$/i, '')
+    .trim();
+
+  const query = cleanArtist
+    ? `${strippedTitle || cleanTitle} ${cleanArtist}`
+    : cleanTitle;
+  const data = await spotifyGet(
+    `/search?q=${encodeURIComponent(query)}&type=album&limit=8`
+  );
+  const items = (data.albums?.items || []).map(mapSpotifyAlbum);
+  if (items.length === 0) return null;
+
+  const normTitle = normalizeName(cleanTitle);
+  const normArtist = normalizeName(cleanArtist);
+
+  const exactBoth = items.find(
+    (al) =>
+      normalizeName(al.title) === normTitle &&
+      (!normArtist || normalizeName(al.artist_name).includes(normArtist))
+  );
+  if (exactBoth) return exactBoth;
+
+  const artistMatch = normArtist
+    ? items.find(
+        (al) =>
+          (normalizeName(al.title).includes(normTitle) ||
+            normTitle.includes(normalizeName(al.title))) &&
+          normalizeName(al.artist_name).includes(normArtist)
+      )
+    : null;
+  if (artistMatch) return artistMatch;
+
+  return items.find((al) => normalizeName(al.title) === normTitle) || items[0];
+}
+
 module.exports = {
   loadServerEnv,
   getCredentials,
   searchSpotify,
   getSpotifyArtistProfile,
   getSpotifyAlbumDetail,
+  findSpotifyArtistByName,
+  findSpotifyAlbumByTitle,
 };

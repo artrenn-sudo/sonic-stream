@@ -4,6 +4,7 @@ const path = require('path');
 const { promisify } = require('util');
 const express = require('express');
 const { UPLOADS_ROOT, get, run } = require('../db');
+const { optionalAuth } = require('../middleware/auth');
 const {
   getCredentials,
   getSpotifyAlbumDetail,
@@ -92,7 +93,7 @@ router.get('/albums/:spotifyId', async (req, res) => {
   }
 });
 
-async function resolveOrDownloadSpotifyTrack(payload) {
+async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
   const spotifyId = sanitizeSpotifyId(payload.spotify_id);
   const title = String(payload.title || '').trim() || 'Untitled Track';
   const artistName = String(payload.artist_name || '').trim() || 'Artist';
@@ -105,24 +106,26 @@ async function resolveOrDownloadSpotifyTrack(payload) {
             t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
             t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.created_at,
             ar.name AS artist_name,
-            al.title AS album_title
+            al.title AS album_title,
+            CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
      FROM tracks t
      LEFT JOIN artists ar ON ar.id = t.artist_id
      LEFT JOIN albums al ON al.id = t.album_id
+     LEFT JOIN user_likes ul ON ul.track_id = t.id AND ul.user_id = ?
      WHERE t.is_preview = 0
        AND (
          (? != '' AND t.spotify_id = ?)
          OR (t.title = ? COLLATE NOCASE AND ar.name = ? COLLATE NOCASE)
        )
      LIMIT 1`,
-    [spotifyId, spotifyId, title, artistName]
+    [userId, spotifyId, spotifyId, title, artistName]
   );
 
   if (existing && existing.file_url) {
     const rel = existing.file_url.replace(/^\/+/, '').replace(/^uploads[\\/]/, '');
     const diskPath = path.join(UPLOADS_ROOT, rel);
     if (fs.existsSync(diskPath)) {
-      return { track: { ...existing, is_liked: false }, cached: true };
+      return { track: { ...existing, is_liked: Boolean(existing.is_liked) }, cached: true };
     }
   }
 
@@ -238,18 +241,21 @@ async function resolveOrDownloadSpotifyTrack(payload) {
             t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
             t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.created_at,
             ar.name AS artist_name,
-            al.title AS album_title
+            al.title AS album_title,
+            CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
      FROM tracks t
      LEFT JOIN artists ar ON ar.id = t.artist_id
      LEFT JOIN albums al ON al.id = t.album_id
+     LEFT JOIN user_likes ul ON ul.track_id = t.id AND ul.user_id = ?
      WHERE t.id = ?`,
-    [trackId]
+    [userId, trackId]
   );
 
-  return { track: { ...saved, is_liked: false }, cached: false };
+  return { track: { ...saved, is_liked: Boolean(saved?.is_liked) }, cached: false };
 }
 
-router.post('/play', async (req, res) => {
+router.post('/play', optionalAuth, async (req, res) => {
+  const userId = req.userId || 0;
   const lockKey =
     sanitizeSpotifyId(req.body?.spotify_id) ||
     `${String(req.body?.artist_name || '').toLowerCase()}::${String(
@@ -262,7 +268,7 @@ router.post('/play', async (req, res) => {
 
   let promise = inFlightPlays.get(lockKey);
   if (!promise) {
-    promise = resolveOrDownloadSpotifyTrack(req.body || {}).finally(() => {
+    promise = resolveOrDownloadSpotifyTrack(req.body || {}, userId).finally(() => {
       inFlightPlays.delete(lockKey);
     });
     inFlightPlays.set(lockKey, promise);

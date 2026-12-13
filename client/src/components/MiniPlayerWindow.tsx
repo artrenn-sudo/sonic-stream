@@ -19,6 +19,7 @@ import type { Track } from '../types/music';
 
 interface MiniSyncState {
   currentTrack: Track | null;
+  isLiked?: boolean;
   isPlaying: boolean;
   currentTime: number;
   duration: number;
@@ -42,12 +43,13 @@ function formatTime(seconds: number): string {
 export function MiniPlayerWindow() {
   const [state, setState] = useState<MiniSyncState>({
     currentTrack: null,
+    isLiked: false,
     isPlaying: false,
     currentTime: 0,
     duration: 0,
     isShuffle: false,
     repeatMode: 'off',
-    ambientColor: '#06B6D4',
+    ambientColor: '#1DB954',
     userQueue: [],
     contextQueue: [],
   });
@@ -94,6 +96,7 @@ export function MiniPlayerWindow() {
 
   const { currentTrack, isPlaying, currentTime, duration, isShuffle, repeatMode, ambientColor } =
     state;
+  const isLiked = state.isLiked ?? Boolean(currentTrack?.is_liked);
   const coverUrl = currentTrack?.cover_url || currentTrack?.canvas_gif_url || '';
 
   const currentIdx = currentTrack
@@ -248,16 +251,18 @@ export function MiniPlayerWindow() {
           {currentTrack && (
             <button
               type="button"
+              style={NO_DRAG_STYLE}
               onClick={() => sendCommand('toggleLike', currentTrack)}
-              className={`p-1.5 rounded-full cursor-pointer ${
-                currentTrack.is_liked
+              title={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+              className={`p-1.5 rounded-full transition-colors cursor-pointer ${
+                isLiked
                   ? 'text-[var(--accent-color)]'
                   : 'text-neutral-400 hover:text-white'
               }`}
             >
               <Heart
                 className={`w-4 h-4 ${
-                  currentTrack.is_liked ? 'fill-[var(--accent-color)]' : ''
+                  isLiked ? 'fill-[var(--accent-color)] text-[var(--accent-color)]' : ''
                 }`}
               />
             </button>

@@ -50,6 +50,7 @@ interface PlayerContextValue {
   mediaMode: MediaMode;
   videoLoading: boolean;
   videoError: string | null;
+  loadingSpotifyId: string | null;
   recentlyPlayed: Track[];
   userQueue: Track[];
   contextQueue: Track[];
@@ -83,6 +84,7 @@ interface PlayerContextValue {
   setQueueOpen: (open: boolean) => void;
   updateTrackLiked: (trackId: number, liked: boolean) => void;
   updateTrackLyrics: (trackId: number, lyrics: string) => void;
+  registerLikeHandler: (handler: ((track: Track) => void) | null) => void;
 }
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
@@ -99,6 +101,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const filtersRef = useRef<BiquadFilterNode[]>([]);
   const upgradingIdsRef = useRef<Set<number>>(new Set());
   const crossfadeTriggeredRef = useRef<boolean>(false);
+  const likeHandlerRef = useRef<((track: Track) => void) | null>(null);
 
   const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -113,7 +116,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     0, 0, 0, 0, 0,
   ]);
   const [eqPreset, setEqPreset] = useState('Flat');
-  const [ambientColor, setAmbientColor] = useState('#06B6D4');
+  const [ambientColor, setAmbientColor] = useState('#1DB954');
   const [selectedDeviceId, setSelectedDeviceId] = useState('default');
   const [isMixingEnabled, setIsMixingEnabled] = useState(false);
   const [crossfadeSec, setCrossfadeSec] = useState(0);
@@ -121,6 +124,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [mediaMode, setMediaModeState] = useState<MediaMode>('audio');
   const [videoLoading, setVideoLoading] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
+  const [loadingSpotifyId, setLoadingSpotifyId] = useState<string | null>(null);
   const [recentlyPlayed, setRecentlyPlayed] = useState<Track[]>([]);
 
   const [userQueue, setUserQueue] = useState<Track[]>([]);
@@ -232,6 +236,68 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setMediaModeState('audio');
       setVideoLoading(false);
       setVideoError(null);
+
+      // Auto-stream uncached Spotify-hydrated tracks on demand
+      if (!track.file_url && track.spotify_id) {
+        const targetSpId = track.spotify_id;
+        setLoadingSpotifyId(targetSpId);
+        audio.pause();
+        setCurrentTrack(track);
+        setCurrentTime(0);
+        setDuration(track.duration_sec || 0);
+        setIsPlaying(false);
+
+        api
+          .playSpotifyTrack({
+            spotify_id: targetSpId,
+            title: track.title,
+            artist_name: track.artist_name || 'Artist',
+            artist_spotify_id: '',
+            album_title: track.album_title || 'Single',
+            album_spotify_id: '',
+            cover_url: track.cover_url || '',
+            duration_sec: track.duration_sec || 0,
+          })
+          .then(({ track: resolved }) => {
+            setUserQueue((prev) =>
+              prev.map((t) =>
+                t.spotify_id === targetSpId || t.id === track.id ? resolved : t
+              )
+            );
+            setContextQueue((prev) =>
+              prev.map((t) =>
+                t.spotify_id === targetSpId || t.id === track.id ? resolved : t
+              )
+            );
+
+            const activeAudio = audioRef.current;
+            if (!activeAudio) return;
+            activeAudio.src = resolveMediaUrl(resolved.file_url);
+            activeAudio.volume = stateRef.current.volume;
+            activeAudio.muted = stateRef.current.isMuted;
+            activeAudio.playbackRate = stateRef.current.playbackRate;
+            activeAudio.load();
+            setCurrentTrack(resolved);
+            setCurrentTime(0);
+            setDuration(resolved.duration_sec || 0);
+            activeAudio
+              .play()
+              .then(() => setIsPlaying(true))
+              .catch(() => setIsPlaying(false));
+
+            setRecentlyPlayed((prev) =>
+              [resolved, ...prev.filter((t) => t.id !== resolved.id)].slice(0, 30)
+            );
+            api.recordHistory(resolved.id).catch(() => {});
+          })
+          .catch(() => {
+            setIsPlaying(false);
+          })
+          .finally(() => {
+            setLoadingSpotifyId((prev) => (prev === targetSpId ? null : prev));
+          });
+        return;
+      }
 
       const src = resolveMediaUrl(track.file_url);
       audio.src = src;
@@ -444,7 +510,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // Dynamic ambient color extraction when track changes
   useEffect(() => {
     if (!currentTrack) {
-      setAmbientColor('#06B6D4');
+      setAmbientColor('#1DB954');
       return;
     }
     let active = true;
@@ -769,6 +835,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     ).electronAPI;
     electronAPI?.sendMiniState?.({
       currentTrack,
+      isLiked: Boolean(currentTrack?.is_liked),
       isPlaying,
       currentTime,
       duration,
@@ -810,6 +877,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (cmd.type === 'requestSync') {
         electronAPI.sendMiniState?.({
           currentTrack: stateRef.current.currentTrack,
+          isLiked: Boolean(stateRef.current.currentTrack?.is_liked),
           isPlaying: stateRef.current.isPlaying,
           currentTime: stateRef.current.currentTime,
           duration: stateRef.current.duration,
@@ -829,6 +897,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         toggleShuffle();
       } else if (cmd.type === 'cycleRepeat') {
         cycleRepeat();
+      } else if (cmd.type === 'toggleLike') {
+        const target =
+          (cmd.payload as Track | undefined) || stateRef.current.currentTrack;
+        if (target && likeHandlerRef.current) {
+          likeHandlerRef.current(target);
+        }
       } else if (cmd.type === 'seek' && typeof cmd.payload === 'number') {
         seek(cmd.payload);
       } else if (cmd.type === 'playQueueTrack' && cmd.payload) {
@@ -933,6 +1007,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
+  const registerLikeHandler = useCallback(
+    (handler: ((track: Track) => void) | null) => {
+      likeHandlerRef.current = handler;
+    },
+    []
+  );
+
   return (
     <PlayerContext.Provider
       value={{
@@ -955,6 +1036,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         mediaMode,
         videoLoading,
         videoError,
+        loadingSpotifyId,
         recentlyPlayed,
         userQueue,
         contextQueue,
@@ -988,6 +1070,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setQueueOpen,
         updateTrackLiked,
         updateTrackLyrics,
+        registerLikeHandler,
       }}
     >
       {children}

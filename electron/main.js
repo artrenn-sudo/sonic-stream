@@ -190,6 +190,14 @@ app.whenReady().then(async () => {
     return true;
   });
 
+  ipcMain.handle('window:focus-main', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+      mainWindow.focus();
+    }
+    return true;
+  });
+
   ipcMain.on('mini-sync-state', (_event, state) => {
     if (miniWindow && !miniWindow.isDestroyed()) {
       miniWindow.webContents.send('mini-sync-state', state);

@@ -33,6 +33,7 @@ export interface Album {
   cover_url: string;
   release_year: number | null;
   artist_name?: string;
+  spotify_id?: string;
 }
 
 export interface Track {

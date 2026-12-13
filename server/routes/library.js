@@ -1,8 +1,23 @@
 const express = require('express');
 const { all, get, run } = require('../db');
 const { optionalAuth, requireAuth } = require('../middleware/auth');
+const {
+  getCredentials,
+  findSpotifyArtistByName,
+  findSpotifyAlbumByTitle,
+  getSpotifyArtistProfile,
+  getSpotifyAlbumDetail,
+} = require('../services/spotify');
 
 const router = express.Router();
+
+function normalizeTrackTitle(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/\s*\((official|remastered|audio|lyric|mv)[^)]*\)/gi, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
 
 function withLikedFlag(rows) {
   return rows.map((row) => ({ ...row, is_liked: Boolean(row.is_liked) }));
@@ -216,7 +231,8 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
     const [tracks, albums] = await Promise.all([
       all(
         `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
-                t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count, t.created_at,
+                t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+                t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.created_at,
                 ar.name AS artist_name,
                 al.title AS album_title,
                 CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
@@ -229,7 +245,13 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
         [userId, req.params.id]
       ),
       all(
-        `SELECT a.id, a.title, a.artist_id, a.cover_url, a.release_year,
+        `SELECT a.id, a.title, a.artist_id,
+                COALESCE(
+                  NULLIF(a.cover_url, ''),
+                  (SELECT t.cover_url FROM tracks t WHERE t.album_id = a.id AND t.cover_url IS NOT NULL AND t.cover_url != '' LIMIT 1),
+                  ''
+                ) AS cover_url,
+                a.release_year,
                 ar.name AS artist_name
          FROM albums a
          LEFT JOIN artists ar ON ar.id = a.artist_id
@@ -239,23 +261,147 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
       ),
     ]);
 
+    let mergedTracks = withLikedFlag(tracks);
+    let mergedAlbums = [...albums];
+
+    if (
+      getCredentials().configured &&
+      (!artist.avatar_url || tracks.length <= 5 || albums.length <= 3)
+    ) {
+      try {
+        const spMatch = await findSpotifyArtistByName(artist.name);
+        if (spMatch?.spotify_id) {
+          const spProfile = await getSpotifyArtistProfile(spMatch.spotify_id);
+          const hdAvatar = spProfile.artist.avatar_url || spMatch.avatar_url || '';
+          const genreText =
+            spProfile.artist.genres && spProfile.artist.genres.length > 0
+              ? spProfile.artist.genres.slice(0, 3).join(', ')
+              : '';
+          const followersText = spProfile.artist.followers
+            ? `${spProfile.artist.followers.toLocaleString()} followers`
+            : '';
+          const spBio = [followersText, genreText].filter(Boolean).join(' • ');
+
+          const shouldUpdateBio =
+            !artist.bio ||
+            /catalog$/i.test(artist.bio.trim()) ||
+            /on SonicStream$/i.test(artist.bio.trim());
+
+          if (hdAvatar && artist.avatar_url !== hdAvatar) {
+            const nextBio = shouldUpdateBio && spBio ? spBio : artist.bio;
+            await run('UPDATE artists SET avatar_url = ?, bio = ? WHERE id = ?', [
+              hdAvatar,
+              nextBio,
+              artist.id,
+            ]);
+            artist.avatar_url = hdAvatar;
+            artist.bio = nextBio;
+          } else if (shouldUpdateBio && spBio) {
+            await run('UPDATE artists SET bio = ? WHERE id = ?', [spBio, artist.id]);
+            artist.bio = spBio;
+          }
+
+          const allSpAlbums = [...spProfile.albums, ...spProfile.singles];
+
+          // Backfill missing covers on existing local albums
+          for (const localAl of mergedAlbums) {
+            if (!localAl.cover_url) {
+              const normLocal = normalizeTrackTitle(localAl.title);
+              const foundSpAl = allSpAlbums.find(
+                (sa) =>
+                  normalizeTrackTitle(sa.title) === normLocal ||
+                  normLocal.includes(normalizeTrackTitle(sa.title))
+              );
+              if (foundSpAl?.cover_url) {
+                localAl.cover_url = foundSpAl.cover_url;
+                await run(
+                  'UPDATE albums SET cover_url = ?, release_year = COALESCE(release_year, ?) WHERE id = ?',
+                  [foundSpAl.cover_url, foundSpAl.release_year, localAl.id]
+                );
+              }
+            }
+          }
+
+          // Merge uncached Spotify top tracks
+          const existingTrackKeys = new Set(
+            mergedTracks.map((t) => normalizeTrackTitle(t.title))
+          );
+          spProfile.topTracks.forEach((spTr, idx) => {
+            const norm = normalizeTrackTitle(spTr.title);
+            const matchedLocal = mergedTracks.find(
+              (t) => t.spotify_id === spTr.spotify_id || normalizeTrackTitle(t.title) === norm
+            );
+            if (matchedLocal) {
+              if (!matchedLocal.cover_url && spTr.cover_url) {
+                matchedLocal.cover_url = spTr.cover_url;
+              }
+              return;
+            }
+            if (!existingTrackKeys.has(norm)) {
+              existingTrackKeys.add(norm);
+              mergedTracks.push({
+                id: -(1000 + idx),
+                title: spTr.title,
+                artist_id: artist.id,
+                album_id: null,
+                file_url: '',
+                cover_url: spTr.cover_url || artist.avatar_url || '',
+                canvas_gif_url: '',
+                duration_sec: spTr.duration_sec,
+                genre: 'Spotify',
+                lyrics: '',
+                play_count: 0,
+                is_preview: 0,
+                spotify_id: spTr.spotify_id,
+                artist_name: spTr.artist_name || artist.name,
+                album_title: spTr.album_title,
+                is_liked: false,
+              });
+            }
+          });
+
+          // Merge full Spotify discography albums & singles
+          const existingAlbumKeys = new Set(
+            mergedAlbums.map((a) => normalizeTrackTitle(a.title))
+          );
+          allSpAlbums.forEach((spAl, idx) => {
+            const norm = normalizeTrackTitle(spAl.title);
+            if (!existingAlbumKeys.has(norm)) {
+              existingAlbumKeys.add(norm);
+              mergedAlbums.push({
+                id: -(2000 + idx),
+                title: spAl.title,
+                artist_id: artist.id,
+                cover_url: spAl.cover_url,
+                release_year: spAl.release_year,
+                artist_name: artist.name,
+                spotify_id: spAl.spotify_id,
+              });
+            }
+          });
+        }
+      } catch (spErr) {
+        console.warn('Spotify artist auto-hydration skipped:', spErr.message);
+      }
+    }
+
     return res.json({
       artist: {
         ...artist,
         avatar_url:
           artist.avatar_url ||
-          tracks.find((t) => t.cover_url)?.cover_url ||
-          albums.find((a) => a.cover_url)?.cover_url ||
+          mergedTracks.find((t) => t.cover_url)?.cover_url ||
+          mergedAlbums.find((a) => a.cover_url)?.cover_url ||
           '',
         bio:
           artist.bio && !/catalog$/i.test(artist.bio.trim())
             ? artist.bio
-            : `${tracks[0]?.genre || 'Mainstream'} • ${tracks.length} track${
-                tracks.length === 1 ? '' : 's'
-              } • ${albums.length} album${albums.length === 1 ? '' : 's'}`,
+            : `${mergedTracks[0]?.genre || 'Mainstream'} • ${mergedTracks.length} track${
+                mergedTracks.length === 1 ? '' : 's'
+              } • ${mergedAlbums.length} release${mergedAlbums.length === 1 ? '' : 's'}`,
       },
-      tracks: withLikedFlag(tracks),
-      albums,
+      tracks: mergedTracks,
+      albums: mergedAlbums,
     });
   } catch (err) {
     console.error('Get artist error:', err);
@@ -278,11 +424,12 @@ router.get('/albums/:id', optionalAuth, async (req, res) => {
     }
 
     const userId = req.userId || 0;
-    const [artist, tracks] = await Promise.all([
+    const [artist, rawTracks] = await Promise.all([
       get('SELECT id, name, avatar_url, bio FROM artists WHERE id = ?', [album.artist_id]),
       all(
         `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
-                t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count, t.created_at,
+                t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+                t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.created_at,
                 ar.name AS artist_name,
                 al.title AS album_title,
                 CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
@@ -296,7 +443,111 @@ router.get('/albums/:id', optionalAuth, async (req, res) => {
       ),
     ]);
 
-    return res.json({ album, artist, tracks: withLikedFlag(tracks) });
+    const localTracks = withLikedFlag(rawTracks);
+    let mergedTracks = [...localTracks];
+
+    if (getCredentials().configured && (!album.cover_url || localTracks.length <= 3)) {
+      try {
+        const spAlMatch = await findSpotifyAlbumByTitle(
+          album.title,
+          album.artist_name || artist?.name || ''
+        );
+        if (spAlMatch?.spotify_id) {
+          const spDetail = await getSpotifyAlbumDetail(spAlMatch.spotify_id);
+          const hdCover = spDetail.album.cover_url || spAlMatch.cover_url || '';
+
+          if (hdCover && album.cover_url !== hdCover) {
+            await run(
+              'UPDATE albums SET cover_url = ?, release_year = COALESCE(release_year, ?) WHERE id = ?',
+              [hdCover, spDetail.album.release_year, album.id]
+            );
+            album.cover_url = hdCover;
+            if (!album.release_year && spDetail.album.release_year) {
+              album.release_year = spDetail.album.release_year;
+            }
+            await run(
+              `UPDATE tracks
+               SET cover_url = ?
+               WHERE album_id = ? AND (cover_url IS NULL OR cover_url = '')`,
+              [hdCover, album.id]
+            );
+          }
+
+          if (artist && !artist.avatar_url) {
+            const spAr = await findSpotifyArtistByName(artist.name);
+            if (spAr?.avatar_url) {
+              await run('UPDATE artists SET avatar_url = ? WHERE id = ?', [
+                spAr.avatar_url,
+                artist.id,
+              ]);
+              artist.avatar_url = spAr.avatar_url;
+            }
+          }
+
+          if (spDetail.tracks.length > 0) {
+            const usedLocalIds = new Set();
+            const ordered = [];
+
+            spDetail.tracks.forEach((spTr, idx) => {
+              const normSp = normalizeTrackTitle(spTr.title);
+              const matchedLocal = localTracks.find(
+                (lt) =>
+                  !usedLocalIds.has(lt.id) &&
+                  ((lt.spotify_id && lt.spotify_id === spTr.spotify_id) ||
+                    normalizeTrackTitle(lt.title) === normSp)
+              );
+
+              if (matchedLocal) {
+                usedLocalIds.add(matchedLocal.id);
+                ordered.push({
+                  ...matchedLocal,
+                  cover_url: matchedLocal.cover_url || hdCover || spTr.cover_url,
+                });
+              } else {
+                ordered.push({
+                  id: -(3000 + idx),
+                  title: spTr.title,
+                  artist_id: album.artist_id,
+                  album_id: album.id,
+                  file_url: '',
+                  cover_url: spTr.cover_url || hdCover || album.cover_url || '',
+                  canvas_gif_url: '',
+                  duration_sec: spTr.duration_sec,
+                  genre: 'Spotify',
+                  lyrics: '',
+                  play_count: 0,
+                  is_preview: 0,
+                  spotify_id: spTr.spotify_id,
+                  artist_name:
+                    spTr.artist_name || album.artist_name || artist?.name || 'Artist',
+                  album_title: album.title,
+                  is_liked: false,
+                });
+              }
+            });
+
+            for (const lt of localTracks) {
+              if (!usedLocalIds.has(lt.id)) {
+                ordered.push({
+                  ...lt,
+                  cover_url: lt.cover_url || hdCover || album.cover_url || '',
+                });
+              }
+            }
+
+            mergedTracks = ordered;
+          }
+        }
+      } catch (spErr) {
+        console.warn('Spotify album auto-hydration skipped:', spErr.message);
+      }
+    }
+
+    if (!album.cover_url) {
+      album.cover_url = mergedTracks.find((t) => t.cover_url)?.cover_url || '';
+    }
+
+    return res.json({ album, artist, tracks: mergedTracks });
   } catch (err) {
     console.error('Get album error:', err);
     return res.status(500).json({ error: 'Failed to load album' });

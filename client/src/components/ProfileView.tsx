@@ -81,7 +81,7 @@ export function ProfileView({ user, onUserUpdated }: ProfileViewProps) {
   };
 
   return (
-    <main className="flex-1 min-w-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl overflow-y-auto dark-scrollbar">
+    <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar">
       <div className="bg-gradient-to-b from-white/[0.06] via-transparent to-transparent px-8 py-8 min-h-full">
         {/* Profile Header */}
         <div className="flex flex-col sm:flex-row items-center sm:items-end gap-6 mb-8">

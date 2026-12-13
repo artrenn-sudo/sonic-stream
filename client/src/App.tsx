@@ -85,6 +85,7 @@ export function App() {
     playNextInQueue,
     addToQueue,
     updateTrackLiked,
+    registerLikeHandler,
     userQueue,
   } = usePlayer();
 
@@ -182,7 +183,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const color = user?.accent_color || '#06B6D4';
+    const color = user?.accent_color || '#1DB954';
     document.documentElement.style.setProperty('--accent-color', color);
   }, [user]);
 
@@ -341,12 +342,33 @@ export function App() {
   const handleToggleLikeTrack = useCallback(
     async (track: Track) => {
       if (!user) {
+        const electronAPI = (
+          window as unknown as {
+            electronAPI?: { focusMainWindow?: () => Promise<boolean> };
+          }
+        ).electronAPI;
+        electronAPI?.focusMainWindow?.().catch(() => {});
         setAuthModalOpen(true);
         return;
       }
       try {
-        const { liked } = await api.toggleLike(track.id);
-        updateTrackLiked(track.id, liked);
+        let targetId = track.id;
+        if (targetId < 0 && track.spotify_id) {
+          showToast(`Caching "${track.title}" to save to Liked Songs...`);
+          const { track: resolved } = await api.playSpotifyTrack({
+            spotify_id: track.spotify_id,
+            title: track.title,
+            artist_name: track.artist_name || 'Artist',
+            artist_spotify_id: '',
+            album_title: track.album_title || 'Single',
+            album_spotify_id: '',
+            cover_url: track.cover_url || '',
+            duration_sec: track.duration_sec || 0,
+          });
+          targetId = resolved.id;
+        }
+        const { liked } = await api.toggleLike(targetId);
+        updateTrackLiked(targetId, liked);
         setDetailRefreshKey((k) => k + 1);
         showToast(liked ? 'Added to Liked Songs' : 'Removed from Liked Songs');
       } catch (err: unknown) {
@@ -355,6 +377,11 @@ export function App() {
     },
     [user, updateTrackLiked, showToast]
   );
+
+  useEffect(() => {
+    registerLikeHandler(handleToggleLikeTrack);
+    return () => registerLikeHandler(null);
+  }, [registerLikeHandler, handleToggleLikeTrack]);
 
   const handleAddToPlaylist = useCallback(
     async (playlist: Playlist, track: Track) => {
@@ -407,7 +434,7 @@ export function App() {
   const handleLogout = useCallback(() => {
     setStoredToken(null);
     setUser(null);
-    document.documentElement.style.setProperty('--accent-color', '#06B6D4');
+    document.documentElement.style.setProperty('--accent-color', '#1DB954');
     if (currentView.type === 'profile') {
       navigateTo({ type: 'home' });
     }
@@ -422,7 +449,7 @@ export function App() {
   }
 
   return (
-    <div className="h-screen w-screen bg-[#07090E] text-white flex flex-col overflow-hidden">
+    <div className="h-screen w-screen bg-black text-white flex flex-col overflow-hidden">
       <TopBar
         user={user}
         searchQuery={searchQuery}

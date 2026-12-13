@@ -137,7 +137,7 @@ export function PlayerBar({
               stopAndDismiss();
             }
           }}
-          className="h-20 shrink-0 mx-2.5 mb-2.5 rounded-2xl bg-[#121726]/90 backdrop-blur-xl border border-white/[0.1] shadow-2xl px-4 flex items-center justify-between gap-4 select-none relative cursor-grab active:cursor-grabbing overflow-hidden"
+          className="h-20 shrink-0 w-full bg-black px-4 flex items-center justify-between gap-4 select-none relative cursor-grab active:cursor-grabbing overflow-hidden"
         >
           {pastThreshold && (
             <div className="absolute inset-0 z-20 bg-red-950/70 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">

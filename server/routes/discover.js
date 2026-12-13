@@ -96,10 +96,60 @@ router.get('/search', async (req, res) => {
   }
 });
 
-async function downloadCoverImage(thumbnailUrl, videoId) {
-  if (!thumbnailUrl || typeof thumbnailUrl !== 'string') return '';
+function cleanYouTubeTitle(rawTitle) {
+  return String(rawTitle || '')
+    .replace(/\|.*$/g, '')
+    .replace(
+      /[\[(]\s*(?:official\s*(?:music\s*)?(?:video|mv|audio|lyric\s*video)|lyrics?|lyric\s*video|mv|hd|4k|audio|visualizer)\s*[\])]/gi,
+      ''
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function cleanArtistName(rawArtist) {
+  return String(rawArtist || '')
+    .replace(/\s*-\s*Topic$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function fetchItunesMetadata(title, artist) {
+  const cleanedTitle = cleanYouTubeTitle(title);
+  const cleanedArtist = cleanArtistName(artist);
+  if (!cleanedTitle) return null;
+
+  const titleLower = cleanedTitle.toLowerCase();
+  const artistLower = cleanedArtist.toLowerCase();
+  const term =
+    cleanedArtist && !titleLower.includes(artistLower)
+      ? `${cleanedArtist} ${cleanedTitle}`
+      : cleanedTitle;
+
+  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=1`;
+
   try {
-    const response = await fetch(thumbnailUrl);
+    const response = await fetch(url, { signal: AbortSignal.timeout(3000) });
+    if (!response.ok) return null;
+    const data = await response.json();
+    const first = Array.isArray(data?.results) ? data.results[0] : null;
+    if (!first || !first.artworkUrl100) return null;
+
+    const coverUrl = String(first.artworkUrl100).replace('100x100bb', '600x600bb');
+    return {
+      coverUrl,
+      albumTitle: typeof first.collectionName === 'string' ? first.collectionName.trim() : '',
+      genre: typeof first.primaryGenreName === 'string' ? first.primaryGenreName.trim() : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function downloadCoverImage(imageUrl, videoId) {
+  if (!imageUrl || typeof imageUrl !== 'string') return '';
+  try {
+    const response = await fetch(imageUrl, { signal: AbortSignal.timeout(5000) });
     if (!response.ok) return '';
     const arrayBuffer = await response.arrayBuffer();
     const coverPath = path.join(COVERS_DIR, `yt_${videoId}.jpg`);
@@ -155,10 +205,18 @@ async function performImport({ videoId, title, artist, duration_sec, thumbnail }
     throw new Error('Audio conversion failed: expected MP3 output not found');
   }
 
-  const coverUrl = await downloadCoverImage(thumbnail, videoId);
   const safeTitle = (typeof title === 'string' && title.trim()) || `YouTube Track ${videoId}`;
-  const safeArtist = (typeof artist === 'string' && artist.trim()) || 'YouTube';
+  const safeArtist = cleanArtistName(artist) || 'YouTube';
   const safeDuration = Math.max(0, Math.round(Number(duration_sec) || 0));
+
+  const itunesMeta = await fetchItunesMetadata(safeTitle, safeArtist);
+  let coverUrl = '';
+  if (itunesMeta?.coverUrl) {
+    coverUrl = await downloadCoverImage(itunesMeta.coverUrl, videoId);
+  }
+  if (!coverUrl && thumbnail) {
+    coverUrl = await downloadCoverImage(thumbnail, videoId);
+  }
 
   let artistRow = await get(
     'SELECT id FROM artists WHERE name = ? COLLATE NOCASE',
@@ -172,7 +230,8 @@ async function performImport({ videoId, title, artist, duration_sec, thumbnail }
     artistRow = { id: artistRes.lastID };
   }
 
-  const albumTitle = 'YouTube Imports';
+  const albumTitle = itunesMeta?.albumTitle || 'YouTube Imports';
+  const trackGenre = itunesMeta?.genre || 'Online';
   let albumRow = await get(
     'SELECT id, cover_url FROM albums WHERE title = ? COLLATE NOCASE AND artist_id = ?',
     [albumTitle, artistRow.id]
@@ -191,7 +250,7 @@ async function performImport({ videoId, title, artist, duration_sec, thumbnail }
     `INSERT INTO tracks
       (title, artist_id, album_id, file_url, cover_url, canvas_gif_url, duration_sec, genre, lyrics)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [safeTitle, artistRow.id, albumRow.id, fileUrl, coverUrl, '', safeDuration, 'Online', '']
+    [safeTitle, artistRow.id, albumRow.id, fileUrl, coverUrl, '', safeDuration, trackGenre, '']
   );
 
   const created = await getTrackWithJoins(insertRes.lastID);

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, nativeImage } = require('electron');
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage } = require('electron');
 const path = require('path');
 
 const isDev = process.argv.includes('--dev') || process.env.ELECTRON_DEV === '1';
@@ -11,6 +11,8 @@ let mainWindow = null;
 let tray = null;
 let httpServer = null;
 let isQuitting = false;
+let isMiniPlayer = false;
+let previousBounds = null;
 
 async function startInProcessBackend() {
   if (app.isPackaged) {
@@ -110,6 +112,27 @@ app.whenReady().then(async () => {
 
   createWindow();
   createTray();
+
+  ipcMain.handle('window:toggle-mini-player', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    if (!isMiniPlayer) {
+      previousBounds = mainWindow.getBounds();
+      isMiniPlayer = true;
+      mainWindow.setMinimumSize(360, 120);
+      mainWindow.setAlwaysOnTop(true);
+      mainWindow.setSize(400, 140);
+    } else {
+      isMiniPlayer = false;
+      mainWindow.setAlwaysOnTop(false);
+      mainWindow.setMinimumSize(1024, 680);
+      if (previousBounds) {
+        mainWindow.setBounds(previousBounds);
+      } else {
+        mainWindow.setSize(1280, 800);
+      }
+    }
+    return isMiniPlayer;
+  });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

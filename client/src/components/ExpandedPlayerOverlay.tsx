@@ -83,11 +83,15 @@ export function ExpandedPlayerOverlay({
               setExpandedOpen(false);
             }
           }}
-          style={{
-            background: `linear-gradient(180deg, ${ambientColor}55 0%, #121212 52%, #000000 100%)`,
-          }}
-          className="fixed inset-0 z-40 text-white flex flex-col overflow-hidden"
+          className="fixed inset-0 z-50 bg-[#0a0a0a] text-white flex flex-col overflow-hidden"
         >
+          {/* Opaque Dynamic Ambient Gradient Layer */}
+          <div
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              background: `linear-gradient(180deg, ${ambientColor}55 0%, #121212 52%, #000000 100%)`,
+            }}
+          />
           {/* Optional Canvas GIF Blurred Animated Background */}
           {canvasGifUrl && motionEnabled && (
             <div className="absolute inset-0 pointer-events-none overflow-hidden">

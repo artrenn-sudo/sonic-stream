@@ -1,13 +1,16 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useMotionValue, useTransform } from 'framer-motion';
 import {
   ChevronUp,
   Disc3,
   Heart,
   ListOrdered,
+  Maximize2,
   Mic2,
+  Minimize2,
   PanelRight,
   Pause,
+  PictureInPicture2,
   Play,
   Repeat,
   Repeat1,
@@ -17,6 +20,7 @@ import {
   Sliders,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { resolveMediaUrl } from '../api/client';
 import { usePlayer } from '../context/PlayerContext';
@@ -71,6 +75,35 @@ export function PlayerBar({
   const dragOpacity = useTransform(x, [-420, 0, 420], [0.25, 1, 0.25]);
   const [pastThreshold, setPastThreshold] = useState(false);
   const [eqOpen, setEqOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
+  const [browserMiniOpen, setBrowserMiniOpen] = useState(false);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const handleToggleMiniPlayer = () => {
+    const electronAPI = (
+      window as unknown as {
+        electronAPI?: { toggleMiniPlayer?: () => Promise<boolean> };
+      }
+    ).electronAPI;
+    if (electronAPI?.toggleMiniPlayer) {
+      electronAPI.toggleMiniPlayer().catch(() => {});
+    } else {
+      setBrowserMiniOpen((prev) => !prev);
+    }
+  };
+
+  const handleToggleFullscreen = () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    } else {
+      document.exitFullscreen().catch(() => {});
+    }
+  };
 
   const effectiveVolume = isMuted ? 0 : Math.round(volume * 100);
   const coverUrl = currentTrack?.cover_url || currentTrack?.canvas_gif_url || '';
@@ -330,8 +363,79 @@ export function PlayerBar({
             >
               <ChevronUp className="w-4 h-4" />
             </button>
+
+            <button
+              type="button"
+              onClick={handleToggleMiniPlayer}
+              title="Floating Mini-Player"
+              className={`transition-colors cursor-pointer ${
+                browserMiniOpen ? 'text-[var(--accent-color)]' : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              <PictureInPicture2 className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleFullscreen}
+              title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+              className={`transition-colors cursor-pointer ${
+                isFullscreen ? 'text-[var(--accent-color)]' : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-4 h-4" />
+              ) : (
+                <Maximize2 className="w-4 h-4" />
+              )}
+            </button>
           </div>
         </motion.footer>
+      )}
+
+      {browserMiniOpen && currentTrack && (
+        <div
+          key="browser-floating-mini"
+          className="fixed bottom-24 right-4 z-40 w-72 rounded-xl bg-[#181818] border border-white/15 shadow-2xl p-3 flex items-center gap-3 select-none"
+        >
+          <div className="w-11 h-11 rounded-md overflow-hidden bg-[#242424] flex items-center justify-center shrink-0">
+            {coverUrl ? (
+              <img
+                src={resolveMediaUrl(coverUrl)}
+                alt={currentTrack.title}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <Disc3 className="w-5 h-5 text-white/80" />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold text-white truncate">{currentTrack.title}</p>
+            <p className="text-[11px] text-neutral-400 truncate">
+              {currentTrack.artist_name || 'Artist'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={togglePlay}
+            title={isPlaying ? 'Pause' : 'Play'}
+            className="w-8 h-8 rounded-full bg-white text-black flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            {isPlaying ? (
+              <Pause className="w-3.5 h-3.5 fill-black" />
+            ) : (
+              <Play className="w-3.5 h-3.5 fill-black ml-0.5" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setBrowserMiniOpen(false)}
+            title="Close Mini-Player"
+            className="text-neutral-400 hover:text-white cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       )}
     </AnimatePresence>
   );

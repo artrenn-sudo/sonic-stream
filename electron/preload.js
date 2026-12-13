@@ -7,3 +7,7 @@ contextBridge.exposeInMainWorld('sonicElectron', {
     return () => ipcRenderer.removeListener('tray:toggle-play', handler);
   },
 });
+
+contextBridge.exposeInMainWorld('electronAPI', {
+  toggleMiniPlayer: () => ipcRenderer.invoke('window:toggle-mini-player'),
+});

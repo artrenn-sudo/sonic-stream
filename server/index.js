@@ -23,7 +23,7 @@ function createApp() {
 
   app.get('/api/home', async (req, res) => {
     try {
-      const [playlists, artists, albums] = await Promise.all([
+      const [playlists, artists, albums, coverRows] = await Promise.all([
         all(
           `SELECT p.id, p.user_id, p.title, p.description, p.cover_url, p.created_at,
                   u.display_name AS owner_name
@@ -40,9 +40,30 @@ function createApp() {
            ORDER BY a.release_year DESC, a.id ASC
            LIMIT 24`
         ),
+        all(
+          `SELECT pt.playlist_id, t.cover_url
+           FROM playlist_tracks pt
+           JOIN tracks t ON t.id = pt.track_id
+           WHERE t.cover_url IS NOT NULL AND t.cover_url != ''
+           ORDER BY pt.position ASC, pt.added_at ASC`
+        ),
       ]);
 
-      res.json({ playlists, artists, albums });
+      const coverMap = new Map();
+      for (const row of coverRows) {
+        const list = coverMap.get(row.playlist_id) || [];
+        if (list.length < 4 && !list.includes(row.cover_url)) {
+          list.push(row.cover_url);
+          coverMap.set(row.playlist_id, list);
+        }
+      }
+
+      const enrichedPlaylists = playlists.map((p) => ({
+        ...p,
+        preview_covers: coverMap.get(p.id) || [],
+      }));
+
+      res.json({ playlists: enrichedPlaylists, artists, albums });
     } catch (err) {
       console.error('Error loading /api/home:', err);
       res.status(500).json({ error: 'Failed to load home data' });

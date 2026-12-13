@@ -161,6 +161,15 @@ async function initDb() {
       FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
     )
   `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS listening_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      track_id INTEGER NOT NULL,
+      played_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
+    )
+  `);
 }
 
 function closeDb() {

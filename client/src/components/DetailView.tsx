@@ -4,16 +4,18 @@ import {
   Clock,
   Disc3,
   Heart,
-  ListMusic,
   Mic2,
   MoreHorizontal,
   Pencil,
   Play,
+  Shuffle,
+  SlidersVertical,
   Trash2,
 } from 'lucide-react';
-import { api } from '../api/client';
+import { api, resolveMediaUrl } from '../api/client';
 import { usePlayer } from '../context/PlayerContext';
 import type { Album, Artist, Playlist, RouteView, Track, User } from '../types/music';
+import { PlaylistCover } from './PlaylistCover';
 
 interface DetailViewProps {
   route: Extract<RouteView, { type: 'playlist' | 'artist' | 'album' | 'likes' }>;
@@ -50,7 +52,15 @@ export function DetailView({
   onToggleLike,
   onOpenContextMenu,
 }: DetailViewProps) {
-  const { currentTrack, isPlaying, ambientColor } = usePlayer();
+  const {
+    currentTrack,
+    isPlaying,
+    ambientColor,
+    isShuffle,
+    toggleShuffle,
+    isMixingEnabled,
+    setMixingEnabled,
+  } = usePlayer();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [playlist, setPlaylist] = useState<Playlist | null>(null);
@@ -231,27 +241,49 @@ export function DetailView({
         >
           {/* Header */}
           <div className="px-6 pt-8 pb-6 flex flex-col sm:flex-row items-center sm:items-end gap-6">
-            <div
-              className={`w-40 h-40 shrink-0 shadow-2xl flex items-center justify-center bg-gradient-to-br ${
-                route.type === 'likes'
-                  ? 'from-violet-600 to-indigo-400 rounded-lg'
-                  : route.type === 'artist'
-                    ? 'from-fuchsia-500 to-purple-950 rounded-full'
-                    : route.type === 'album'
-                      ? 'from-indigo-500 to-slate-900 rounded-lg'
-                      : 'from-emerald-500 to-teal-900 rounded-lg'
-              }`}
-            >
-              {route.type === 'likes' ? (
+            {route.type === 'playlist' ? (
+              <PlaylistCover
+                coverUrl={playlist?.cover_url}
+                previewCovers={tracks.map((t) => t.cover_url).filter(Boolean).slice(0, 4)}
+                alt={title || 'Playlist'}
+                className="w-40 h-40 rounded-lg shadow-2xl"
+                iconClassName="w-16 h-16 text-white"
+              />
+            ) : route.type === 'artist' ? (
+              <div className="w-40 h-40 shrink-0 rounded-full overflow-hidden shadow-2xl bg-gradient-to-br from-fuchsia-500 to-purple-950 flex items-center justify-center">
+                {artist?.avatar_url ||
+                tracks.find((t) => t.cover_url)?.cover_url ||
+                artistAlbums.find((a) => a.cover_url)?.cover_url ? (
+                  <img
+                    src={resolveMediaUrl(
+                      artist?.avatar_url ||
+                        tracks.find((t) => t.cover_url)?.cover_url ||
+                        artistAlbums.find((a) => a.cover_url)?.cover_url
+                    )}
+                    alt={artist?.name || 'Artist'}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <Mic2 className="w-16 h-16 text-white" />
+                )}
+              </div>
+            ) : route.type === 'album' ? (
+              <div className="w-40 h-40 shrink-0 rounded-lg overflow-hidden shadow-2xl bg-gradient-to-br from-indigo-500 to-slate-900 flex items-center justify-center">
+                {album?.cover_url ? (
+                  <img
+                    src={resolveMediaUrl(album.cover_url)}
+                    alt={album.title}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <Disc3 className="w-16 h-16 text-white" />
+                )}
+              </div>
+            ) : (
+              <div className="w-40 h-40 shrink-0 rounded-lg shadow-2xl flex items-center justify-center bg-gradient-to-br from-violet-600 to-indigo-400">
                 <Heart className="w-16 h-16 text-white fill-white" />
-              ) : route.type === 'artist' ? (
-                <Mic2 className="w-16 h-16 text-white" />
-              ) : route.type === 'album' ? (
-                <Disc3 className="w-16 h-16 text-white" />
-              ) : (
-                <ListMusic className="w-16 h-16 text-white" />
-              )}
-            </div>
+              </div>
+            )}
 
             <div className="min-w-0 flex-1 text-center sm:text-left">
               <span className="text-xs font-bold uppercase tracking-wider text-neutral-200">
@@ -307,7 +339,7 @@ export function DetailView({
           </div>
 
           {/* Action Bar */}
-          <div className="px-6 py-4 flex items-center gap-3">
+          <div className="px-6 py-4 flex items-center gap-3 flex-wrap">
             {tracks.length > 0 && (
               <button
                 type="button"
@@ -318,6 +350,35 @@ export function DetailView({
               >
                 <Play className="w-5 h-5 fill-black ml-0.5" />
               </button>
+            )}
+
+            {route.type === 'playlist' && (
+              <>
+                <button
+                  type="button"
+                  onClick={toggleShuffle}
+                  title="Shuffle"
+                  className={`w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer ${
+                    isShuffle ? 'text-[var(--accent-color)]' : 'text-neutral-300 hover:text-white'
+                  }`}
+                >
+                  <Shuffle className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setMixingEnabled(!isMixingEnabled)}
+                  title={isMixingEnabled ? 'Turn off mixing' : 'Turn on mixing'}
+                  className={`px-3.5 h-9 rounded-full border flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    isMixingEnabled
+                      ? 'bg-[var(--accent-color)]/15 border-[var(--accent-color)] text-[var(--accent-color)]'
+                      : 'bg-white/10 border-transparent text-neutral-200 hover:bg-white/20'
+                  }`}
+                >
+                  <SlidersVertical className="w-3.5 h-3.5" />
+                  <span>Mix</span>
+                </button>
+              </>
             )}
 
             {isOwner && !isEditing && (
@@ -362,100 +423,116 @@ export function DetailView({
                 <div className="divide-y divide-white/5 mt-1">
                   {tracks.map((track, idx) => {
                     const isActive = currentTrack?.id === track.id;
+                    const showAutoMixPill =
+                      route.type === 'playlist' && isMixingEnabled && idx < tracks.length - 1;
                     return (
-                      <div
-                        key={track.id}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          onOpenContextMenu(
-                            track,
-                            e.clientX,
-                            e.clientY,
-                            isOwner && playlist ? playlist.id : undefined
-                          );
-                        }}
-                        className="w-full grid grid-cols-[40px_1fr_1fr_110px] gap-4 px-3 py-2.5 rounded-md hover:bg-white/10 items-center text-left group transition-colors"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onPlayTrack(track, tracks, title)}
-                          className="text-center text-xs group-hover:hidden cursor-pointer flex items-center justify-center"
-                          style={{
-                            color: isActive ? 'var(--accent-color)' : undefined,
+                      <div key={track.id}>
+                        <div
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            onOpenContextMenu(
+                              track,
+                              e.clientX,
+                              e.clientY,
+                              isOwner && playlist ? playlist.id : undefined
+                            );
                           }}
+                          className="w-full grid grid-cols-[40px_1fr_1fr_110px] gap-4 px-3 py-2.5 rounded-md hover:bg-white/10 items-center text-left group transition-colors"
                         >
-                          {isActive && isPlaying ? (
-                            <AudioLines className="w-4 h-4 animate-pulse" />
-                          ) : (
-                            <span className={isActive ? 'font-mono font-bold' : 'font-mono text-neutral-400'}>
-                              {idx + 1}
-                            </span>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onPlayTrack(track, tracks, title)}
-                          className="hidden group-hover:flex justify-center text-white cursor-pointer"
-                        >
-                          <Play className="w-3.5 h-3.5 fill-white" />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => onPlayTrack(track, tracks, title)}
-                          className="min-w-0 text-left cursor-pointer"
-                        >
-                          <p
-                            className="text-sm font-medium truncate"
+                          <button
+                            type="button"
+                            onClick={() => onPlayTrack(track, tracks, title)}
+                            className="text-center text-xs group-hover:hidden cursor-pointer flex items-center justify-center"
                             style={{
-                              color: isActive ? 'var(--accent-color)' : '#ffffff',
+                              color: isActive ? 'var(--accent-color)' : undefined,
                             }}
                           >
-                            {track.title}
-                          </p>
-                          <p className="text-xs text-neutral-400 truncate">
-                            {track.artist_name || artist?.name || 'Artist'}
-                          </p>
-                        </button>
-
-                        <span className="text-xs text-neutral-400 truncate">
-                          {track.album_title || album?.title || 'Single'}
-                        </span>
-
-                        <div className="flex items-center justify-end gap-2">
+                            {isActive && isPlaying ? (
+                              <AudioLines className="w-4 h-4 animate-pulse" />
+                            ) : (
+                              <span className={isActive ? 'font-mono font-bold' : 'font-mono text-neutral-400'}>
+                                {idx + 1}
+                              </span>
+                            )}
+                          </button>
                           <button
                             type="button"
-                            onClick={() => onToggleLike(track)}
-                            title={track.is_liked ? 'Unlike' : 'Like'}
-                            className="p-1 text-neutral-400 hover:text-white cursor-pointer"
+                            onClick={() => onPlayTrack(track, tracks, title)}
+                            className="hidden group-hover:flex justify-center text-white cursor-pointer"
                           >
-                            <Heart
-                              className={`w-3.5 h-3.5 ${
-                                track.is_liked
-                                  ? 'fill-[var(--accent-color)] text-[var(--accent-color)]'
-                                  : ''
-                              }`}
-                            />
+                            <Play className="w-3.5 h-3.5 fill-white" />
                           </button>
-                          <span className="text-xs font-mono text-neutral-400 tabular-nums w-9 text-right">
-                            {formatDuration(track.duration_sec)}
+
+                          <button
+                            type="button"
+                            onClick={() => onPlayTrack(track, tracks, title)}
+                            className="min-w-0 text-left cursor-pointer"
+                          >
+                            <p
+                              className="text-sm font-medium truncate"
+                              style={{
+                                color: isActive ? 'var(--accent-color)' : '#ffffff',
+                              }}
+                            >
+                              {track.title}
+                            </p>
+                            <p className="text-xs text-neutral-400 truncate">
+                              {track.artist_name || artist?.name || 'Artist'}
+                            </p>
+                          </button>
+
+                          <span className="text-xs text-neutral-400 truncate">
+                            {track.album_title || album?.title || 'Single'}
                           </span>
-                          <button
-                            type="button"
-                            onClick={(e) =>
-                              onOpenContextMenu(
-                                track,
-                                e.clientX,
-                                e.clientY,
-                                isOwner && playlist ? playlist.id : undefined
-                              )
-                            }
-                            title="More options"
-                            className="p-1 text-neutral-400 hover:text-white cursor-pointer"
-                          >
-                            <MoreHorizontal className="w-4 h-4" />
-                          </button>
+
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onToggleLike(track)}
+                              title={track.is_liked ? 'Unlike' : 'Like'}
+                              className="p-1 text-neutral-400 hover:text-white cursor-pointer"
+                            >
+                              <Heart
+                                className={`w-3.5 h-3.5 ${
+                                  track.is_liked
+                                    ? 'fill-[var(--accent-color)] text-[var(--accent-color)]'
+                                    : ''
+                                }`}
+                              />
+                            </button>
+                            <span className="text-xs font-mono text-neutral-400 tabular-nums w-9 text-right">
+                              {formatDuration(track.duration_sec)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) =>
+                                onOpenContextMenu(
+                                  track,
+                                  e.clientX,
+                                  e.clientY,
+                                  isOwner && playlist ? playlist.id : undefined
+                                )
+                              }
+                              title="More options"
+                              className="p-1 text-neutral-400 hover:text-white cursor-pointer"
+                            >
+                              <MoreHorizontal className="w-4 h-4" />
+                            </button>
+                          </div>
                         </div>
+
+                        {showAutoMixPill && (
+                          <div className="flex items-center gap-2 px-12 py-0.5">
+                            <div className="h-px flex-1 bg-white/[0.06]" />
+                            <span
+                              className="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-white/10 bg-[#181818]"
+                              style={{ color: 'var(--accent-color)' }}
+                            >
+                              Auto
+                            </span>
+                            <div className="h-px flex-1 bg-white/[0.06]" />
+                          </div>
+                        )}
                       </div>
                     );
                   })}

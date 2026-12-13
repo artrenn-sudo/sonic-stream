@@ -1,15 +1,14 @@
-const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage } = require('electron');
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, screen } = require('electron');
 const path = require('path');
 
 const isDev = process.argv.includes('--dev') || process.env.ELECTRON_DEV === '1';
 const ICON_PATH = path.join(__dirname, 'assets', 'icon.png');
 
 let mainWindow = null;
+let miniWindow = null;
 let tray = null;
 let httpServer = null;
 let isQuitting = false;
-let isMiniPlayer = false;
-let previousBounds = null;
 
 async function startInProcessBackend() {
   if (app.isPackaged) {
@@ -58,6 +57,63 @@ function createWindow() {
       mainWindow.hide();
     }
   });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    if (miniWindow && !miniWindow.isDestroyed()) {
+      miniWindow.close();
+      miniWindow = null;
+    }
+  });
+}
+
+function createMiniWindow() {
+  if (miniWindow && !miniWindow.isDestroyed()) {
+    miniWindow.focus();
+    return miniWindow;
+  }
+
+  const appIcon = nativeImage.createFromPath(ICON_PATH);
+  const { workArea } = screen.getPrimaryDisplay();
+  const width = 340;
+  const height = 430;
+  const x = Math.round(workArea.x + workArea.width - width - 20);
+  const y = Math.round(workArea.y + workArea.height - height - 20);
+
+  miniWindow = new BrowserWindow({
+    width,
+    height,
+    x,
+    y,
+    minWidth: 280,
+    minHeight: 320,
+    frame: false,
+    alwaysOnTop: true,
+    resizable: true,
+    backgroundColor: '#121212',
+    title: 'SonicStream Mini Player',
+    icon: appIcon,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  if (isDev) {
+    miniWindow.loadURL('http://localhost:5173/#/mini');
+  } else {
+    miniWindow.loadFile(path.join(__dirname, '..', 'client', 'dist', 'index.html'), {
+      hash: '/mini',
+    });
+  }
+
+  miniWindow.on('closed', () => {
+    miniWindow = null;
+  });
+
+  return miniWindow;
 }
 
 function createTray() {
@@ -114,25 +170,36 @@ app.whenReady().then(async () => {
   createTray();
 
   ipcMain.handle('window:toggle-mini-player', () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return false;
-    if (!isMiniPlayer) {
-      previousBounds = mainWindow.getBounds();
-      isMiniPlayer = true;
-      mainWindow.setMinimumSize(360, 100);
-      mainWindow.setAlwaysOnTop(true);
-      mainWindow.setSize(380, 110);
-    } else {
-      isMiniPlayer = false;
-      mainWindow.setAlwaysOnTop(false);
-      mainWindow.setMinimumSize(1024, 680);
-      if (previousBounds) {
-        mainWindow.setBounds(previousBounds);
-      } else {
-        mainWindow.setSize(1280, 800);
-      }
+    if (miniWindow && !miniWindow.isDestroyed()) {
+      miniWindow.close();
+      miniWindow = null;
+      return false;
     }
-    mainWindow.webContents.send('window:mini-player-changed', isMiniPlayer);
-    return isMiniPlayer;
+    createMiniWindow();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('mini-command', { type: 'requestSync' });
+    }
+    return true;
+  });
+
+  ipcMain.handle('window:close-mini-player', () => {
+    if (miniWindow && !miniWindow.isDestroyed()) {
+      miniWindow.close();
+      miniWindow = null;
+    }
+    return true;
+  });
+
+  ipcMain.on('mini-sync-state', (_event, state) => {
+    if (miniWindow && !miniWindow.isDestroyed()) {
+      miniWindow.webContents.send('mini-sync-state', state);
+    }
+  });
+
+  ipcMain.on('mini-command', (_event, command) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('mini-command', command);
+    }
   });
 
   app.on('activate', () => {
@@ -146,6 +213,10 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  if (miniWindow && !miniWindow.isDestroyed()) {
+    miniWindow.close();
+    miniWindow = null;
+  }
   if (httpServer) {
     httpServer.close();
     httpServer = null;

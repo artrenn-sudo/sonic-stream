@@ -165,6 +165,13 @@ export const api = {
       method: 'POST',
     }),
 
+  recordHistory: (trackId: number) =>
+    request<{ recorded: boolean }>(`/api/history/${trackId}`, {
+      method: 'POST',
+    }),
+
+  getStats: () => request<{ recentlyPlayed: Track[] }>('/api/stats'),
+
   discoverSearch: (query: string, limit = 8) =>
     request<{ results: DiscoverResult[] }>(
       `/api/discover/search?q=${encodeURIComponent(query)}&limit=${limit}`

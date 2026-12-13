@@ -10,9 +10,17 @@ contextBridge.exposeInMainWorld('sonicElectron', {
 
 contextBridge.exposeInMainWorld('electronAPI', {
   toggleMiniPlayer: () => ipcRenderer.invoke('window:toggle-mini-player'),
-  onMiniPlayerChanged: (callback) => {
-    const handler = (_event, isMini) => callback(Boolean(isMini));
-    ipcRenderer.on('window:mini-player-changed', handler);
-    return () => ipcRenderer.removeListener('window:mini-player-changed', handler);
+  closeMiniPlayer: () => ipcRenderer.invoke('window:close-mini-player'),
+  sendMiniState: (state) => ipcRenderer.send('mini-sync-state', state),
+  onMiniState: (callback) => {
+    const handler = (_event, state) => callback(state);
+    ipcRenderer.on('mini-sync-state', handler);
+    return () => ipcRenderer.removeListener('mini-sync-state', handler);
+  },
+  sendMiniCommand: (command) => ipcRenderer.send('mini-command', command),
+  onMiniCommand: (callback) => {
+    const handler = (_event, command) => callback(command);
+    ipcRenderer.on('mini-command', handler);
+    return () => ipcRenderer.removeListener('mini-command', handler);
   },
 });

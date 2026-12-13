@@ -6,6 +6,8 @@ const bcrypt = require('bcryptjs');
 
 const args = process.argv.slice(2);
 const isPackaged = args.includes('--packaged');
+const seedAll = args.includes('--all');
+const cleanMismatched = args.includes('--clean-mismatched');
 
 function parseNumericArg(prefix, fallback) {
   const match = args.find((a) => a.startsWith(prefix));
@@ -14,7 +16,7 @@ function parseNumericArg(prefix, fallback) {
   return Number.isFinite(val) && val > 0 ? Math.floor(val) : fallback;
 }
 
-const batchLimit = parseNumericArg('--batch=', 50);
+const batchLimit = seedAll ? Infinity : parseNumericArg('--batch=', 50);
 const delayMs = parseNumericArg('--delay=', 3200);
 const tracksPerArtist = parseNumericArg('--tracks-per-artist=', 2);
 
@@ -208,6 +210,50 @@ async function upsertCuratedPlaylist(userId, title, description, tracks) {
   }
 }
 
+function isStrictArtistMatch(itunesArtistName, requestedArtist) {
+  const a = String(itunesArtistName || '').trim().toLowerCase();
+  const r = String(requestedArtist || '').trim().toLowerCase();
+  if (!a || !r) return false;
+  if (a === r) return true;
+  const primary = a.split(/\s*(?:,|&|feat\.?|ft\.?|x|\+)\s*/i)[0].trim();
+  return primary === r;
+}
+
+async function cleanMismatchedTracksAndBackfillAvatars() {
+  const tracks = await all(
+    `SELECT t.id, t.title, t.cover_url, ar.id AS artist_id, ar.name AS artist_name
+     FROM tracks t
+     JOIN artists ar ON ar.id = t.artist_id`
+  );
+  let removed = 0;
+  for (const t of tracks) {
+    if (
+      t.artist_name === 'Red Velvet' &&
+      /\(with\s+ari\s+abdul\)/i.test(t.title || '')
+    ) {
+      await run('DELETE FROM tracks WHERE id = ?', [t.id]);
+      removed++;
+    }
+  }
+  await run('DELETE FROM playlist_tracks WHERE track_id NOT IN (SELECT id FROM tracks)');
+
+  const emptyArtists = await all(
+    "SELECT id FROM artists WHERE avatar_url IS NULL OR avatar_url = ''"
+  );
+  let backfilled = 0;
+  for (const ar of emptyArtists) {
+    const coverRow = await get(
+      "SELECT cover_url FROM tracks WHERE artist_id = ? AND cover_url IS NOT NULL AND cover_url != '' LIMIT 1",
+      [ar.id]
+    );
+    if (coverRow?.cover_url) {
+      await run('UPDATE artists SET avatar_url = ? WHERE id = ?', [coverRow.cover_url, ar.id]);
+      backfilled++;
+    }
+  }
+  console.log(`Cleanup complete: removed ${removed} mismatched tracks, backfilled ${backfilled} artist avatars.`);
+}
+
 async function seedSingleArtist(artistName) {
   const results = await fetchItunesWithRetry(artistName);
   let addedArtists = 0;
@@ -215,6 +261,7 @@ async function seedSingleArtist(artistName) {
 
   for (const item of results) {
     if (!item.previewUrl || !item.trackName) continue;
+    if (!isStrictArtistMatch(item.artistName, artistName)) continue;
 
     const trackTitle = String(item.trackName).trim();
     const albumTitle = String(item.collectionName || `${artistName} Singles`).trim();
@@ -319,6 +366,9 @@ async function seedCatalog() {
 
   await initDb();
   await cleanFakePlaceholders();
+  if (cleanMismatched) {
+    await cleanMismatchedTracksAndBackfillAvatars();
+  }
   const demoUserId = await ensureDemoUser();
 
   const existingRows = await all('SELECT name FROM artists');

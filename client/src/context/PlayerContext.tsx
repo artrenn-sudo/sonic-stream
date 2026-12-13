@@ -42,6 +42,11 @@ interface PlayerContextValue {
   eqGains: [number, number, number, number, number];
   eqPreset: string;
   ambientColor: string;
+  selectedDeviceId: string;
+  isMixingEnabled: boolean;
+  crossfadeSec: number;
+  previewNoticeVisible: boolean;
+  recentlyPlayed: Track[];
   userQueue: Track[];
   contextQueue: Track[];
   contextLabel: string;
@@ -59,6 +64,9 @@ interface PlayerContextValue {
   setPlaybackRate: (rate: number) => void;
   setEqBand: (index: number, gainDb: number) => void;
   applyEqPreset: (presetName: string) => void;
+  setAudioOutputDevice: (deviceId: string) => void;
+  setMixingEnabled: (enabled: boolean) => void;
+  dismissPreviewNotice: () => void;
   playNextInQueue: (track: Track) => void;
   addToQueue: (track: Track) => void;
   reorderUserQueue: (tracks: Track[]) => void;
@@ -79,6 +87,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
   const filtersRef = useRef<BiquadFilterNode[]>([]);
   const upgradingIdsRef = useRef<Set<number>>(new Set());
+  const crossfadeTriggeredRef = useRef<boolean>(false);
 
   const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -94,6 +103,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   ]);
   const [eqPreset, setEqPreset] = useState('Flat');
   const [ambientColor, setAmbientColor] = useState('#06B6D4');
+  const [selectedDeviceId, setSelectedDeviceId] = useState('default');
+  const [isMixingEnabled, setIsMixingEnabled] = useState(false);
+  const [crossfadeSec, setCrossfadeSec] = useState(0);
+  const [previewNoticeVisible, setPreviewNoticeVisible] = useState(false);
+  const [recentlyPlayed, setRecentlyPlayed] = useState<Track[]>([]);
 
   const [userQueue, setUserQueue] = useState<Track[]>([]);
   const [contextQueue, setContextQueue] = useState<Track[]>([]);
@@ -103,24 +117,46 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const stateRef = useRef({
     currentTrack,
+    isPlaying,
+    currentTime,
+    duration,
+    volume,
+    isMuted,
     isShuffle,
     repeatMode,
-    userQueue,
-    contextQueue,
-    currentTime,
     eqGains,
     playbackRate,
+    ambientColor,
+    isMixingEnabled,
+    crossfadeSec,
+    userQueue,
+    contextQueue,
   });
   stateRef.current = {
     currentTrack,
+    isPlaying,
+    currentTime,
+    duration,
+    volume,
+    isMuted,
     isShuffle,
     repeatMode,
-    userQueue,
-    contextQueue,
-    currentTime,
     eqGains,
     playbackRate,
+    ambientColor,
+    isMixingEnabled,
+    crossfadeSec,
+    userQueue,
+    contextQueue,
   };
+
+  useEffect(() => {
+    if (window.location.hash === '#/mini') return;
+    api
+      .getStats()
+      .then((res) => setRecentlyPlayed(res.recentlyPlayed || []))
+      .catch(() => {});
+  }, []);
 
   const ensureAudioGraph = useCallback(() => {
     const audio = audioRef.current;
@@ -173,8 +209,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (!audio) return;
 
       ensureAudioGraph();
+      crossfadeTriggeredRef.current = false;
+
       const src = resolveMediaUrl(track.file_url);
       audio.src = src;
+      audio.volume = stateRef.current.volume;
+      audio.muted = stateRef.current.isMuted;
       audio.playbackRate = stateRef.current.playbackRate;
       audio.load();
       setCurrentTrack(track);
@@ -186,6 +226,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         .then(() => setIsPlaying(true))
         .catch(() => setIsPlaying(false));
 
+      // Record listening history
+      setRecentlyPlayed((prev) => [
+        track,
+        ...prev.filter((t) => t.id !== track.id),
+      ].slice(0, 30));
+      api.recordHistory(track.id).catch(() => {});
+
       const needsUpgrade =
         track.is_preview === 1 ||
         (!track.file_url.includes('full_') &&
@@ -194,6 +241,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             track.file_url.includes('itunes_')));
 
       if (needsUpgrade && !upgradingIdsRef.current.has(track.id)) {
+        setPreviewNoticeVisible(true);
         upgradingIdsRef.current.add(track.id);
         api
           .upgradeTrackFull(track.id)
@@ -211,6 +259,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               )
             );
             setContextQueue((prev) =>
+              prev.map((t) =>
+                t.id === upgradedTrack.id ? { ...upgradedTrack, is_liked: t.is_liked } : t
+              )
+            );
+            setRecentlyPlayed((prev) =>
               prev.map((t) =>
                 t.id === upgradedTrack.id ? { ...upgradedTrack, is_liked: t.is_liked } : t
               )
@@ -308,7 +361,25 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     audio.volume = 0.8;
     audioRef.current = audio;
 
-    const onTimeUpdate = () => setCurrentTime(audio.currentTime || 0);
+    const onTimeUpdate = () => {
+      const time = audio.currentTime || 0;
+      const dur = Number.isFinite(audio.duration) ? audio.duration : 0;
+      setCurrentTime(time);
+
+      const { isMixingEnabled: mixOn, crossfadeSec: cfSec, volume: baseVol, repeatMode: rep } =
+        stateRef.current;
+      if (mixOn && cfSec > 0 && dur > cfSec + 2 && rep !== 'one') {
+        const remaining = dur - time;
+        if (remaining <= cfSec && remaining > 0.25) {
+          audio.volume = Math.max(0.05, baseVol * (remaining / cfSec));
+        } else if (remaining <= 0.25 && !crossfadeTriggeredRef.current) {
+          crossfadeTriggeredRef.current = true;
+          audio.volume = baseVol;
+          nextTrack();
+        }
+      }
+    };
+
     const onLoadedMetadata = () => {
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         setDuration(audio.duration);
@@ -317,12 +388,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const onPlay = () => setIsPlaying(true);
     const onPause = () => setIsPlaying(false);
     const onEnded = () => {
+      audio.volume = stateRef.current.volume;
       if (stateRef.current.repeatMode === 'one') {
         audio.currentTime = 0;
         audio.play().catch(() => setIsPlaying(false));
         return;
       }
-      nextTrack();
+      if (!crossfadeTriggeredRef.current) {
+        nextTrack();
+      }
     };
 
     audio.addEventListener('timeupdate', onTimeUpdate);
@@ -500,6 +574,103 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [ensureAudioGraph]
   );
 
+  const setAudioOutputDevice = useCallback((deviceId: string) => {
+    setSelectedDeviceId(deviceId);
+    const audio = audioRef.current as (HTMLAudioElement & {
+      setSinkId?: (id: string) => Promise<void>;
+    }) | null;
+    if (audio?.setSinkId) {
+      audio.setSinkId(deviceId).catch(() => {});
+    }
+  }, []);
+
+  const setMixingEnabled = useCallback((enabled: boolean) => {
+    setIsMixingEnabled(enabled);
+    setCrossfadeSec(enabled ? 6 : 0);
+  }, []);
+
+  const dismissPreviewNotice = useCallback(() => {
+    setPreviewNoticeVisible(false);
+  }, []);
+
+  // Broadcast state to Electron miniWindow
+  useEffect(() => {
+    if (window.location.hash === '#/mini') return;
+    const electronAPI = (
+      window as unknown as {
+        electronAPI?: { sendMiniState?: (state: unknown) => void };
+      }
+    ).electronAPI;
+    electronAPI?.sendMiniState?.({
+      currentTrack,
+      isPlaying,
+      currentTime,
+      duration,
+      isShuffle,
+      repeatMode,
+      ambientColor,
+      userQueue,
+      contextQueue,
+    });
+  }, [
+    currentTrack,
+    isPlaying,
+    currentTime,
+    duration,
+    isShuffle,
+    repeatMode,
+    ambientColor,
+    userQueue,
+    contextQueue,
+  ]);
+
+  // Listen for commands from Electron miniWindow
+  useEffect(() => {
+    if (window.location.hash === '#/mini') return;
+    const electronAPI = (
+      window as unknown as {
+        electronAPI?: {
+          sendMiniState?: (state: unknown) => void;
+          onMiniCommand?: (
+            cb: (cmd: { type: string; payload?: unknown }) => void
+          ) => () => void;
+        };
+      }
+    ).electronAPI;
+    if (!electronAPI?.onMiniCommand) return;
+
+    return electronAPI.onMiniCommand((cmd) => {
+      if (!cmd || !cmd.type) return;
+      if (cmd.type === 'requestSync') {
+        electronAPI.sendMiniState?.({
+          currentTrack: stateRef.current.currentTrack,
+          isPlaying: stateRef.current.isPlaying,
+          currentTime: stateRef.current.currentTime,
+          duration: stateRef.current.duration,
+          isShuffle: stateRef.current.isShuffle,
+          repeatMode: stateRef.current.repeatMode,
+          ambientColor: stateRef.current.ambientColor,
+          userQueue: stateRef.current.userQueue,
+          contextQueue: stateRef.current.contextQueue,
+        });
+      } else if (cmd.type === 'togglePlay') {
+        togglePlay();
+      } else if (cmd.type === 'next') {
+        nextTrack();
+      } else if (cmd.type === 'prev') {
+        prevTrack();
+      } else if (cmd.type === 'toggleShuffle') {
+        toggleShuffle();
+      } else if (cmd.type === 'cycleRepeat') {
+        cycleRepeat();
+      } else if (cmd.type === 'seek' && typeof cmd.payload === 'number') {
+        seek(cmd.payload);
+      } else if (cmd.type === 'playQueueTrack' && cmd.payload) {
+        playTrack(cmd.payload as Track);
+      }
+    });
+  }, [togglePlay, nextTrack, prevTrack, toggleShuffle, cycleRepeat, seek, playTrack]);
+
   // MediaSession API for hardware/Bluetooth media keys
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
@@ -573,6 +744,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setContextQueue((prev) =>
       prev.map((t) => (t.id === trackId ? { ...t, is_liked: liked } : t))
     );
+    setRecentlyPlayed((prev) =>
+      prev.map((t) => (t.id === trackId ? { ...t, is_liked: liked } : t))
+    );
   }, []);
 
   const updateTrackLyrics = useCallback((trackId: number, lyrics: string) => {
@@ -602,6 +776,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         eqGains,
         eqPreset,
         ambientColor,
+        selectedDeviceId,
+        isMixingEnabled,
+        crossfadeSec,
+        previewNoticeVisible,
+        recentlyPlayed,
         userQueue,
         contextQueue,
         contextLabel,
@@ -619,6 +798,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setPlaybackRate,
         setEqBand,
         applyEqPreset,
+        setAudioOutputDevice,
+        setMixingEnabled,
+        dismissPreviewNotice,
         playNextInQueue,
         addToQueue,
         reorderUserQueue,

@@ -239,7 +239,24 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
       ),
     ]);
 
-    return res.json({ artist, tracks: withLikedFlag(tracks), albums });
+    return res.json({
+      artist: {
+        ...artist,
+        avatar_url:
+          artist.avatar_url ||
+          tracks.find((t) => t.cover_url)?.cover_url ||
+          albums.find((a) => a.cover_url)?.cover_url ||
+          '',
+        bio:
+          artist.bio && !/catalog$/i.test(artist.bio.trim())
+            ? artist.bio
+            : `${tracks[0]?.genre || 'Mainstream'} • ${tracks.length} track${
+                tracks.length === 1 ? '' : 's'
+              } • ${albums.length} album${albums.length === 1 ? '' : 's'}`,
+      },
+      tracks: withLikedFlag(tracks),
+      albums,
+    });
   } catch (err) {
     console.error('Get artist error:', err);
     return res.status(500).json({ error: 'Failed to load artist' });
@@ -339,6 +356,52 @@ router.post('/likes/:trackId', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('Toggle like error:', err);
     return res.status(500).json({ error: 'Failed to toggle like' });
+  }
+});
+
+router.post('/history/:trackId', async (req, res) => {
+  try {
+    const trackId = Number(req.params.trackId);
+    if (!trackId) {
+      return res.status(400).json({ error: 'Invalid trackId' });
+    }
+    await run('INSERT INTO listening_history (track_id) VALUES (?)', [trackId]);
+    await run('UPDATE tracks SET play_count = COALESCE(play_count, 0) + 1 WHERE id = ?', [
+      trackId,
+    ]);
+    return res.json({ recorded: true });
+  } catch (err) {
+    console.error('Record history error:', err);
+    return res.status(500).json({ error: 'Failed to record play history' });
+  }
+});
+
+router.get('/stats', optionalAuth, async (req, res) => {
+  try {
+    const userId = req.userId || 0;
+    const recentlyPlayed = await all(
+      `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
+              t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+              t.is_preview, t.youtube_id, t.created_at,
+              ar.name AS artist_name,
+              al.title AS album_title,
+              MAX(lh.played_at) AS last_played_at,
+              CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
+       FROM listening_history lh
+       JOIN tracks t ON t.id = lh.track_id
+       LEFT JOIN artists ar ON ar.id = t.artist_id
+       LEFT JOIN albums al ON al.id = t.album_id
+       LEFT JOIN user_likes ul ON ul.track_id = t.id AND ul.user_id = ?
+       GROUP BY t.id
+       ORDER BY MAX(lh.id) DESC
+       LIMIT 30`,
+      [userId]
+    );
+
+    return res.json({ recentlyPlayed: withLikedFlag(recentlyPlayed) });
+  } catch (err) {
+    console.error('Get stats error:', err);
+    return res.status(500).json({ error: 'Failed to load listening stats' });
   }
 });
 

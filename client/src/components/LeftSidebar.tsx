@@ -11,6 +11,7 @@ import {
   Search,
 } from 'lucide-react';
 import type { Album, Artist, Playlist, RouteView } from '../types/music';
+import { PlaylistCover } from './PlaylistCover';
 
 type LibraryFilter = 'All' | 'Playlists' | 'Albums' | 'Artists';
 
@@ -48,6 +49,7 @@ export function LeftSidebar({
       gradient: string;
       isCircular?: boolean;
       route: RouteView;
+      previewCovers?: string[];
     }> = [];
 
     if (activeFilter === 'All' || activeFilter === 'Playlists') {
@@ -60,6 +62,7 @@ export function LeftSidebar({
           subtitle: `Playlist • ${p.owner_name || 'Demo Listener'}`,
           gradient: 'from-emerald-500/80 to-teal-900',
           route: { type: 'playlist', id: p.id },
+          previewCovers: p.preview_covers,
         })
       );
     }
@@ -271,19 +274,25 @@ export function LeftSidebar({
             onClick={() => onNavigate(item.route)}
             className="w-full p-2 rounded-md hover:bg-[#1f1f1f] flex items-center gap-3 text-left transition-colors cursor-pointer group"
           >
-            <div
-              className={`w-12 h-12 shrink-0 bg-gradient-to-br ${item.gradient} flex items-center justify-center ${
-                item.isCircular ? 'rounded-full' : 'rounded-md'
-              }`}
-            >
-              {item.kind === 'Artist' ? (
-                <Mic2 className="w-5 h-5 text-white/90" />
-              ) : item.kind === 'Album' ? (
-                <Disc3 className="w-5 h-5 text-white/90" />
-              ) : (
-                <ListMusic className="w-5 h-5 text-white/90" />
-              )}
-            </div>
+            {item.kind === 'Playlist' ? (
+              <PlaylistCover
+                previewCovers={item.previewCovers}
+                alt={item.title}
+                className="w-12 h-12 rounded-md"
+              />
+            ) : (
+              <div
+                className={`w-12 h-12 shrink-0 bg-gradient-to-br ${item.gradient} flex items-center justify-center ${
+                  item.isCircular ? 'rounded-full' : 'rounded-md'
+                }`}
+              >
+                {item.kind === 'Artist' ? (
+                  <Mic2 className="w-5 h-5 text-white/90" />
+                ) : (
+                  <Disc3 className="w-5 h-5 text-white/90" />
+                )}
+              </div>
+            )}
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-white truncate group-hover:text-[var(--accent-color)] transition-colors">
                 {item.title}

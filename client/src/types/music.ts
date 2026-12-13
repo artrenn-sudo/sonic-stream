@@ -16,6 +16,7 @@ export interface Playlist {
   cover_url: string;
   created_at: string;
   owner_name?: string;
+  preview_covers?: string[];
 }
 
 export interface Artist {

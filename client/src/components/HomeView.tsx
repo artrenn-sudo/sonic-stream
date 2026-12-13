@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Disc3, ListMusic, Mic2, Play, Sparkles } from 'lucide-react';
 import type { Album, Artist, Playlist, RouteView } from '../types/music';
+import { PlaylistCover } from './PlaylistCover';
 
 interface HomeViewProps {
   playlists: Playlist[];
@@ -246,8 +247,7 @@ export function HomeView({
                   </h2>
                 </div>
                 <div className="flex gap-4 overflow-x-auto dark-scrollbar pb-2">
-                  {filteredPlaylists.map((playlist, idx) => {
-                    const gradient = CARD_GRADIENTS[idx % CARD_GRADIENTS.length];
+                  {filteredPlaylists.map((playlist) => {
                     return (
                       <button
                         key={`shelf-pl-${playlist.id}`}
@@ -258,11 +258,13 @@ export function HomeView({
                         className="w-44 shrink-0 p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.05] transition-colors text-left group cursor-pointer"
                       >
                         <div className="relative mb-3">
-                          <div
-                            className={`w-full aspect-square rounded-lg bg-gradient-to-br ${gradient} flex items-center justify-center shadow-lg`}
-                          >
-                            <ListMusic className="w-10 h-10 text-white/90" />
-                          </div>
+                          <PlaylistCover
+                            coverUrl={playlist.cover_url}
+                            previewCovers={playlist.preview_covers}
+                            alt={playlist.title}
+                            className="w-full aspect-square rounded-lg shadow-lg"
+                            iconClassName="w-10 h-10 text-white/90"
+                          />
                           <span
                             className="w-10 h-10 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
                             style={{ backgroundColor: 'var(--accent-color)' }}

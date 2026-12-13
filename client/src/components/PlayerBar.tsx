@@ -8,6 +8,7 @@ import {
   Maximize2,
   Mic2,
   Minimize2,
+  MonitorSpeaker,
   PanelRight,
   Pause,
   PictureInPicture2,
@@ -25,6 +26,7 @@ import {
 import { resolveMediaUrl } from '../api/client';
 import { usePlayer } from '../context/PlayerContext';
 import type { Track } from '../types/music';
+import { DevicePopover } from './DevicePopover';
 import { EqSpeedPopover } from './EqSpeedPopover';
 
 interface PlayerBarProps {
@@ -75,6 +77,7 @@ export function PlayerBar({
   const dragOpacity = useTransform(x, [-420, 0, 420], [0.25, 1, 0.25]);
   const [pastThreshold, setPastThreshold] = useState(false);
   const [eqOpen, setEqOpen] = useState(false);
+  const [deviceOpen, setDeviceOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
   const [browserMiniOpen, setBrowserMiniOpen] = useState(false);
 
@@ -317,6 +320,17 @@ export function PlayerBar({
 
             <button
               type="button"
+              onClick={() => setDeviceOpen((prev) => !prev)}
+              title="Connect to a device"
+              className={`transition-colors cursor-pointer ${
+                deviceOpen ? 'text-[var(--accent-color)]' : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              <MonitorSpeaker className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={onToggleRightSidebar}
               title="Toggle Now Playing Sidebar"
               className={`transition-colors cursor-pointer ${
@@ -391,6 +405,11 @@ export function PlayerBar({
         isOpen={eqOpen}
         onClose={() => setEqOpen(false)}
         anchorClassName="fixed bottom-24 right-6 z-50"
+      />
+
+      <DevicePopover
+        isOpen={deviceOpen}
+        onClose={() => setDeviceOpen(false)}
       />
 
       {browserMiniOpen && currentTrack && (

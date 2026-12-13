@@ -4,7 +4,8 @@
   "description": "SonicStream desktop and web music streaming client",
   "main": "electron/main.js",
   "scripts": {
-    "desktop:dev": "electron . --dev",
+    "desktop:dev": "concurrently -k \"npm --prefix client run dev\" \"wait-on http://localhost:5173 && electron . --dev\"",
+    "desktop:start": "electron .",
     "desktop:build": "npm --prefix client run build && electron-builder"
   },
   "build": {
@@ -25,7 +26,9 @@
     }
   },
   "devDependencies": {
+    "concurrently": "^10.1.0",
     "electron": "^45.7.0",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "wait-on": "^9.5.1"
   }
 }

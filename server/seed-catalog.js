@@ -228,6 +228,30 @@ async function seedSingleArtist(artistName) {
     );
     const trackIdKey = item.trackId || `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
 
+    const existingArtist = await get(
+      'SELECT id, avatar_url FROM artists WHERE name = ? COLLATE NOCASE',
+      [artistName]
+    );
+    if (existingArtist) {
+      const existingTrack = await get(
+        'SELECT id FROM tracks WHERE title = ? COLLATE NOCASE AND artist_id = ?',
+        [trackTitle, existingArtist.id]
+      );
+      if (existingTrack) {
+        continue;
+      }
+    }
+
+    const audioName = `itunes_${trackIdKey}-${sanitizeFilename(trackTitle)}.m4a`;
+    const audioDest = path.join(AUDIO_DIR, audioName);
+    try {
+      if (!fs.existsSync(audioDest)) {
+        await downloadFile(item.previewUrl, audioDest);
+      }
+    } catch {
+      continue;
+    }
+
     const artworkSource = item.artworkUrl100
       ? String(item.artworkUrl100).replace('100x100bb', '600x600bb')
       : '';
@@ -246,10 +270,7 @@ async function seedSingleArtist(artistName) {
       }
     }
 
-    let artistRow = await get(
-      'SELECT id, avatar_url FROM artists WHERE name = ? COLLATE NOCASE',
-      [artistName]
-    );
+    let artistRow = existingArtist;
     if (!artistRow) {
       const bio = `Mainstream ${genre} artist featured on SonicStream.`;
       const res = await run(
@@ -274,24 +295,6 @@ async function seedSingleArtist(artistName) {
       albumRow = { id: res.lastID, cover_url: coverUrl };
     } else if (coverUrl && !albumRow.cover_url) {
       await run('UPDATE albums SET cover_url = ? WHERE id = ?', [coverUrl, albumRow.id]);
-    }
-
-    const existingTrack = await get(
-      'SELECT id FROM tracks WHERE title = ? COLLATE NOCASE AND artist_id = ?',
-      [trackTitle, artistRow.id]
-    );
-    if (existingTrack) {
-      continue;
-    }
-
-    const audioName = `itunes_${trackIdKey}-${sanitizeFilename(trackTitle)}.m4a`;
-    const audioDest = path.join(AUDIO_DIR, audioName);
-    try {
-      if (!fs.existsSync(audioDest)) {
-        await downloadFile(item.previewUrl, audioDest);
-      }
-    } catch {
-      continue;
     }
 
     const fileUrl = `/uploads/audio/${audioName}`;

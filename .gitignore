@@ -11,3 +11,4 @@ release/
 
 # Environment variables
 .env
+server/.env

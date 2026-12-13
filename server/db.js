@@ -1,7 +1,16 @@
+const fs = require('fs');
 const path = require('path');
 const sqlite3 = require('sqlite3').verbose();
 
-const DB_PATH = path.join(__dirname, 'sonic.db');
+const DATA_ROOT = process.env.SONIC_DATA_DIR
+  ? path.resolve(process.env.SONIC_DATA_DIR)
+  : __dirname;
+const UPLOADS_ROOT = path.join(DATA_ROOT, 'uploads');
+const DB_PATH = path.join(DATA_ROOT, 'sonic.db');
+
+fs.mkdirSync(DATA_ROOT, { recursive: true });
+fs.mkdirSync(UPLOADS_ROOT, { recursive: true });
+
 const db = new sqlite3.Database(DB_PATH);
 
 function run(sql, params = []) {
@@ -145,6 +154,8 @@ function closeDb() {
 
 module.exports = {
   db,
+  DATA_ROOT,
+  UPLOADS_ROOT,
   DB_PATH,
   run,
   get,

@@ -2,12 +2,11 @@ const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const multer = require('multer');
-const { all, get, run } = require('../db');
+const { UPLOADS_ROOT, all, get, run } = require('../db');
 const { optionalAuth, requireAuth } = require('../middleware/auth');
 
 const router = express.Router();
 
-const UPLOADS_ROOT = path.join(__dirname, '..', 'uploads');
 const AUDIO_DIR = path.join(UPLOADS_ROOT, 'audio');
 const COVERS_DIR = path.join(UPLOADS_ROOT, 'covers');
 const GIFS_DIR = path.join(UPLOADS_ROOT, 'gifs');
@@ -236,8 +235,8 @@ router.get('/tracks/:id/download', async (req, res) => {
       return res.status(404).json({ error: 'Track not found' });
     }
 
-    const relativePath = track.file_url.replace(/^\/+/, '');
-    const diskPath = path.join(__dirname, '..', relativePath);
+    const relativePath = track.file_url.replace(/^\/+/, '').replace(/^uploads[\\/]/, '');
+    const diskPath = path.join(UPLOADS_ROOT, relativePath);
     if (!fs.existsSync(diskPath)) {
       return res.status(404).json({ error: 'Audio file missing on server' });
     }

@@ -21,6 +21,9 @@
       "!server/sonic.db",
       "!server/uploads/avatars/*"
     ],
+    "asarUnpack": [
+      "**/node_modules/sqlite3/**"
+    ],
     "win": {
       "target": "nsis"
     }

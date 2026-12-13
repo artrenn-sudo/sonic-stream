@@ -2,11 +2,11 @@ const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const multer = require('multer');
-const { get, run } = require('../db');
+const { UPLOADS_ROOT, get, run } = require('../db');
 const { requireAuth, sanitizeUser } = require('../middleware/auth');
 
 const router = express.Router();
-const AVATAR_DIR = path.join(__dirname, '..', 'uploads', 'avatars');
+const AVATAR_DIR = path.join(UPLOADS_ROOT, 'avatars');
 fs.mkdirSync(AVATAR_DIR, { recursive: true });
 
 const storage = multer.diskStorage({

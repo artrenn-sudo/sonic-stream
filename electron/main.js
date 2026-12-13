@@ -1,10 +1,7 @@
 const { app, BrowserWindow, Menu, Tray, nativeImage } = require('electron');
-const { spawn } = require('child_process');
-const http = require('http');
 const path = require('path');
 
 const isDev = process.argv.includes('--dev') || process.env.ELECTRON_DEV === '1';
-const HEALTH_URL = 'http://localhost:4000/api/health';
 
 // 16x16 solid #1DB954 PNG icon for system tray
 const TRAY_ICON_DATA_URL =
@@ -12,46 +9,24 @@ const TRAY_ICON_DATA_URL =
 
 let mainWindow = null;
 let tray = null;
-let serverProcess = null;
+let httpServer = null;
 let isQuitting = false;
 
-function checkHealth() {
-  return new Promise((resolve) => {
-    const req = http.get(HEALTH_URL, (res) => {
-      res.resume();
-      resolve(res.statusCode === 200);
-    });
-    req.on('error', () => resolve(false));
-    req.setTimeout(1000, () => {
-      req.destroy();
-      resolve(false);
-    });
-  });
-}
-
-async function waitForServer(maxAttempts = 40) {
-  for (let i = 0; i < maxAttempts; i++) {
-    const ok = await checkHealth();
-    if (ok) return true;
-    await new Promise((r) => setTimeout(r, 250));
+async function startInProcessBackend() {
+  if (app.isPackaged) {
+    process.env.SONIC_DATA_DIR = app.getPath('userData');
   }
-  return false;
-}
 
-function startBackendServer() {
-  const serverEntry = path.join(__dirname, '..', 'server', 'index.js');
-  serverProcess = spawn(process.execPath, [serverEntry], {
-    cwd: path.join(__dirname, '..'),
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '1',
-    },
-    stdio: 'ignore',
-  });
-
-  serverProcess.on('exit', () => {
-    serverProcess = null;
-  });
+  const { startServer } = require(path.join(__dirname, '..', 'server', 'index.js'));
+  try {
+    httpServer = await startServer(4000);
+  } catch (err) {
+    if (err && err.code === 'EADDRINUSE') {
+      console.log('Sonic Stream backend already listening on port 4000.');
+      return;
+    }
+    throw err;
+  }
 }
 
 function createWindow() {
@@ -127,10 +102,10 @@ function createTray() {
 }
 
 app.whenReady().then(async () => {
-  const alreadyRunning = await checkHealth();
-  if (!alreadyRunning) {
-    startBackendServer();
-    await waitForServer();
+  try {
+    await startInProcessBackend();
+  } catch (err) {
+    console.error('Failed to start in-process backend:', err);
   }
 
   createWindow();
@@ -147,8 +122,8 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
-  if (serverProcess) {
-    serverProcess.kill();
-    serverProcess = null;
+  if (httpServer) {
+    httpServer.close();
+    httpServer = null;
   }
 });

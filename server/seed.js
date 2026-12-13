@@ -1,9 +1,9 @@
 const fs = require('fs');
 const path = require('path');
 const bcrypt = require('bcryptjs');
-const { initDb, run, get, closeDb } = require('./db');
+const { UPLOADS_ROOT, initDb, run, get, closeDb } = require('./db');
 
-const AUDIO_DIR = path.join(__dirname, 'uploads', 'audio');
+const AUDIO_DIR = path.join(UPLOADS_ROOT, 'audio');
 
 function writeSineWav(filePath, baseFreqHz, overtoneFreqHz, durationSec = 5) {
   const sampleRate = 44100;
@@ -46,8 +46,12 @@ async function seed() {
   const chillWavPath = path.join(AUDIO_DIR, 'demo_chill.wav');
   const synthWavPath = path.join(AUDIO_DIR, 'demo_synth.wav');
 
-  writeSineWav(chillWavPath, 220, 330, 5);
-  writeSineWav(synthWavPath, 293.66, 440, 5);
+  if (!fs.existsSync(chillWavPath)) {
+    writeSineWav(chillWavPath, 220, 330, 5);
+  }
+  if (!fs.existsSync(synthWavPath)) {
+    writeSineWav(synthWavPath, 293.66, 440, 5);
+  }
 
   await initDb();
 
@@ -174,19 +178,42 @@ async function seed() {
     );
   }
 
-  console.log('Seed completed successfully:');
-  console.log(`- Demo user: demo (id=${demoUser.id})`);
-  console.log(`- Artists: ${Object.keys(artistIds).length}`);
-  console.log(`- Albums: ${Object.keys(albumIds).length}`);
-  console.log(`- Tracks: ${trackIds.length} (/uploads/audio/demo_chill.wav, /uploads/audio/demo_synth.wav)`);
-  console.log(`- Starter playlist: Daily Mix 1 (id=${starterPlaylist.id})`);
+  return {
+    demoUserId: demoUser.id,
+    artistCount: Object.keys(artistIds).length,
+    albumCount: Object.keys(albumIds).length,
+    trackCount: trackIds.length,
+    playlistId: starterPlaylist.id,
+  };
 }
 
-seed()
-  .catch((err) => {
-    console.error('Seed failed:', err);
-    process.exitCode = 1;
-  })
-  .finally(async () => {
-    await closeDb();
-  });
+async function ensureSeedData() {
+  const row = await get('SELECT COUNT(*) AS count FROM users');
+  if (!row || row.count === 0) {
+    await seed();
+  }
+}
+
+if (require.main === module) {
+  seed()
+    .then((summary) => {
+      console.log('Seed completed successfully:');
+      console.log(`- Demo user: demo (id=${summary.demoUserId})`);
+      console.log(`- Artists: ${summary.artistCount}`);
+      console.log(`- Albums: ${summary.albumCount}`);
+      console.log(`- Tracks: ${summary.trackCount} (/uploads/audio/demo_chill.wav, /uploads/audio/demo_synth.wav)`);
+      console.log(`- Starter playlist: Daily Mix 1 (id=${summary.playlistId})`);
+    })
+    .catch((err) => {
+      console.error('Seed failed:', err);
+      process.exitCode = 1;
+    })
+    .finally(async () => {
+      await closeDb();
+    });
+}
+
+module.exports = {
+  seed,
+  ensureSeedData,
+};

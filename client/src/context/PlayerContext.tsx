@@ -91,7 +91,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     0, 0, 0, 0, 0,
   ]);
   const [eqPreset, setEqPreset] = useState('Flat');
-  const [ambientColor, setAmbientColor] = useState('#1DB954');
+  const [ambientColor, setAmbientColor] = useState('#06B6D4');
 
   const [userQueue, setUserQueue] = useState<Track[]>([]);
   const [contextQueue, setContextQueue] = useState<Track[]>([]);
@@ -281,7 +281,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // Dynamic ambient color extraction when track changes
   useEffect(() => {
     if (!currentTrack) {
-      setAmbientColor('#1DB954');
+      setAmbientColor('#06B6D4');
       return;
     }
     let active = true;

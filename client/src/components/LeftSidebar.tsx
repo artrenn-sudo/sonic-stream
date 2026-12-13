@@ -108,7 +108,7 @@ export function LeftSidebar({
     return (
       <aside
         style={{ width }}
-        className="shrink-0 bg-[#121212] rounded-lg flex flex-col items-center py-3 gap-3 overflow-hidden select-none"
+        className="shrink-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl flex flex-col items-center py-3 gap-3 overflow-hidden select-none"
       >
         <button
           type="button"
@@ -167,7 +167,7 @@ export function LeftSidebar({
   return (
     <aside
       style={{ width }}
-      className="shrink-0 bg-[#121212] rounded-lg flex flex-col overflow-hidden"
+      className="shrink-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl flex flex-col overflow-hidden"
     >
       {/* Library Header */}
       <div className="px-4 pt-3.5 pb-2 flex items-center justify-between gap-2 select-none">

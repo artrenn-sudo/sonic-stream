@@ -207,7 +207,7 @@ export function ExpandedPlayerOverlay({
                 duration={duration}
                 onSeek={seek}
               />
-              <div className="flex items-center justify-between text-xs text-neutral-400 tabular-nums">
+              <div className="flex items-center justify-between text-xs font-mono text-neutral-400 tabular-nums">
                 <span>{formatTime(currentTime)}</span>
                 <span>{formatTime(duration)}</span>
               </div>

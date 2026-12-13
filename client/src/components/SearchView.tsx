@@ -92,7 +92,7 @@ export function SearchView({
 
   if (!trimmed) {
     return (
-      <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar p-6 space-y-8">
+      <main className="flex-1 min-w-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl overflow-y-auto dark-scrollbar p-6 space-y-8">
         {recentSearches.length > 0 && (
           <section>
             <div className="flex items-center justify-between mb-3">
@@ -153,7 +153,7 @@ export function SearchView({
     results.playlists.length > 0;
 
   return (
-    <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar p-6 space-y-6">
+    <main className="flex-1 min-w-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl overflow-y-auto dark-scrollbar p-6 space-y-6">
       {/* Filter Tabs */}
       <div className="flex items-center gap-2 flex-wrap select-none">
         {(['All', 'Tracks', 'Artists', 'Albums', 'Playlists'] as const).map((tab) => {
@@ -288,7 +288,7 @@ export function SearchView({
                               }`}
                             />
                           </button>
-                          <span className="text-xs text-neutral-400 tabular-nums w-10 text-right">
+                          <span className="text-xs font-mono text-neutral-400 tabular-nums w-10 text-right">
                             {formatDuration(track.duration_sec)}
                           </span>
                           <button
@@ -362,7 +362,7 @@ export function SearchView({
                         }`}
                       />
                     </button>
-                    <span className="text-xs text-neutral-400 tabular-nums w-10 text-right">
+                    <span className="text-xs font-mono text-neutral-400 tabular-nums w-10 text-right">
                       {formatDuration(track.duration_sec)}
                     </span>
                     <button

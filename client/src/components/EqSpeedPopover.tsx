@@ -79,7 +79,7 @@ export function EqSpeedPopover({
         <div className="grid grid-cols-5 gap-2 pt-1">
           {EQ_BANDS.map((band, idx) => (
             <div key={band.freq} className="flex flex-col items-center gap-1.5">
-              <span className="text-[10px] text-neutral-300 tabular-nums">
+              <span className="text-[10px] font-mono text-neutral-300 tabular-nums">
                 {eqGains[idx] > 0 ? `+${eqGains[idx]}` : eqGains[idx]}dB
               </span>
               <div className="h-24 flex items-center justify-center">
@@ -94,7 +94,7 @@ export function EqSpeedPopover({
                   className="w-20 h-1 -rotate-90 accent-[var(--accent-color)] bg-neutral-700 rounded-full cursor-pointer"
                 />
               </div>
-              <span className="text-[10px] text-neutral-400">{band.label}</span>
+              <span className="text-[10px] font-mono text-neutral-400">{band.label}</span>
             </div>
           ))}
         </div>
@@ -109,7 +109,7 @@ export function EqSpeedPopover({
             <Gauge className="w-3.5 h-3.5" style={{ color: 'var(--accent-color)' }} />
             <span>Playback Speed</span>
           </span>
-          <span className="text-[11px] text-neutral-400 tabular-nums">
+          <span className="text-[11px] font-mono text-neutral-400 tabular-nums">
             {playbackRate.toFixed(2).replace(/\.00$/, '.0')}x
           </span>
         </div>

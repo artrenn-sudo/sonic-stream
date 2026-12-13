@@ -170,7 +170,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const color = user?.accent_color || '#1DB954';
+    const color = user?.accent_color || '#06B6D4';
     document.documentElement.style.setProperty('--accent-color', color);
   }, [user]);
 
@@ -381,7 +381,7 @@ export function App() {
   const handleLogout = useCallback(() => {
     setStoredToken(null);
     setUser(null);
-    document.documentElement.style.setProperty('--accent-color', '#1DB954');
+    document.documentElement.style.setProperty('--accent-color', '#06B6D4');
     if (currentView.type === 'profile') {
       navigateTo({ type: 'home' });
     }
@@ -392,7 +392,7 @@ export function App() {
     : [];
 
   return (
-    <div className="h-screen w-screen bg-black text-white flex flex-col overflow-hidden">
+    <div className="h-screen w-screen bg-[#07090E] text-white flex flex-col overflow-hidden">
       <TopBar
         user={user}
         searchQuery={searchQuery}

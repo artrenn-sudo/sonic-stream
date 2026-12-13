@@ -26,7 +26,7 @@ export function RightSidebar({ width, onClose, onOpenLyrics }: RightSidebarProps
   return (
     <aside
       style={{ width }}
-      className="shrink-0 bg-[#121212] rounded-lg flex flex-col overflow-hidden"
+      className="shrink-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl flex flex-col overflow-hidden"
     >
       {/* Header */}
       <div className="px-4 py-3.5 flex items-center justify-between gap-2 shrink-0">

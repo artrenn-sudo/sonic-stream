@@ -214,7 +214,7 @@ export function DetailView({
   }
 
   return (
-    <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar">
+    <main className="flex-1 min-w-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl overflow-y-auto dark-scrollbar">
       {loading ? (
         <div className="p-8 space-y-4 animate-pulse">
           <div className="h-44 rounded-xl bg-white/5" />
@@ -226,7 +226,7 @@ export function DetailView({
         <div
           className="min-h-full"
           style={{
-            background: `linear-gradient(180deg, ${ambientColor}44 0%, #121212 36%, #121212 100%)`,
+            background: `linear-gradient(180deg, ${ambientColor}38 0%, rgba(16,20,31,0) 38%, rgba(16,20,31,0) 100%)`,
           }}
         >
           {/* Header */}
@@ -387,7 +387,7 @@ export function DetailView({
                           {isActive && isPlaying ? (
                             <AudioLines className="w-4 h-4 animate-pulse" />
                           ) : (
-                            <span className={isActive ? 'font-bold' : 'text-neutral-400'}>
+                            <span className={isActive ? 'font-mono font-bold' : 'font-mono text-neutral-400'}>
                               {idx + 1}
                             </span>
                           )}
@@ -437,7 +437,7 @@ export function DetailView({
                               }`}
                             />
                           </button>
-                          <span className="text-xs text-neutral-400 tabular-nums w-9 text-right">
+                          <span className="text-xs font-mono text-neutral-400 tabular-nums w-9 text-right">
                             {formatDuration(track.duration_sec)}
                           </span>
                           <button

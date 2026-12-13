@@ -134,7 +134,7 @@ export function PlayerBar({
               stopAndDismiss();
             }
           }}
-          className="h-20 shrink-0 bg-black px-4 flex items-center justify-between gap-4 select-none relative cursor-grab active:cursor-grabbing"
+          className="h-20 shrink-0 mx-2.5 mb-2.5 rounded-2xl bg-[#121726]/90 backdrop-blur-xl border border-white/[0.1] shadow-2xl px-4 flex items-center justify-between gap-4 select-none relative cursor-grab active:cursor-grabbing overflow-hidden"
         >
           {pastThreshold && (
             <div className="absolute inset-0 z-20 bg-red-950/70 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
@@ -260,7 +260,7 @@ export function PlayerBar({
             </div>
 
             <div className="w-full flex items-center gap-2">
-              <span className="text-[11px] text-neutral-400 tabular-nums w-8 text-right">
+              <span className="text-[11px] font-mono text-neutral-400 tabular-nums w-8 text-right">
                 {formatTime(currentTime)}
               </span>
               <input
@@ -273,7 +273,7 @@ export function PlayerBar({
                 aria-label="Seek track"
                 className="flex-1 h-1 accent-[var(--accent-color)] bg-neutral-700 rounded-full cursor-pointer"
               />
-              <span className="text-[11px] text-neutral-400 tabular-nums w-8">
+              <span className="text-[11px] font-mono text-neutral-400 tabular-nums w-8">
                 {formatTime(duration)}
               </span>
             </div>

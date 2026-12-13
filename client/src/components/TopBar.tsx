@@ -126,7 +126,7 @@ export function TopBar({
     topTracks.length > 0 || topArtists.length > 0 || topCollections.length > 0;
 
   return (
-    <header className="h-14 shrink-0 px-2 flex items-center justify-between gap-4 bg-black select-none relative z-30">
+    <header className="h-14 shrink-0 px-3 flex items-center justify-between gap-4 bg-transparent select-none relative z-30">
       {/* Left: Navigation arrows */}
       <div className="flex items-center gap-2 min-w-[120px]">
         <button
@@ -134,9 +134,9 @@ export function TopBar({
           onClick={onBack}
           disabled={!canGoBack}
           title="Back"
-          className={`w-8 h-8 rounded-full bg-[#121212] flex items-center justify-center transition-colors ${
+          className={`w-8 h-8 rounded-full bg-[#10141F]/80 border border-white/[0.07] flex items-center justify-center transition-colors ${
             canGoBack
-              ? 'text-neutral-200 hover:bg-[#1f1f1f] hover:text-white cursor-pointer'
+              ? 'text-neutral-200 hover:bg-[#192033] hover:text-white cursor-pointer'
               : 'text-neutral-600 cursor-not-allowed'
           }`}
         >
@@ -147,9 +147,9 @@ export function TopBar({
           onClick={onForward}
           disabled={!canGoForward}
           title="Forward"
-          className={`w-8 h-8 rounded-full bg-[#121212] flex items-center justify-center transition-colors ${
+          className={`w-8 h-8 rounded-full bg-[#10141F]/80 border border-white/[0.07] flex items-center justify-center transition-colors ${
             canGoForward
-              ? 'text-neutral-200 hover:bg-[#1f1f1f] hover:text-white cursor-pointer'
+              ? 'text-neutral-200 hover:bg-[#192033] hover:text-white cursor-pointer'
               : 'text-neutral-600 cursor-not-allowed'
           }`}
         >
@@ -163,7 +163,7 @@ export function TopBar({
           type="button"
           onClick={onHomeClick}
           title="Home"
-          className="w-10 h-10 shrink-0 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] hover:scale-105 text-white flex items-center justify-center transition-all cursor-pointer"
+          className="w-10 h-10 shrink-0 rounded-full bg-[#10141F]/80 hover:bg-[#192033] border border-white/[0.07] hover:scale-105 text-white flex items-center justify-center transition-all cursor-pointer"
         >
           <Home className="w-5 h-5" />
         </button>
@@ -190,7 +190,7 @@ export function TopBar({
               }
             }}
             placeholder="What do you want to play?"
-            className="w-full h-10 pl-10 pr-9 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] focus:bg-[#242424] text-sm text-white placeholder:text-neutral-400 border border-transparent focus:border-white/25 outline-none transition-all"
+            className="w-full h-10 pl-10 pr-9 rounded-full bg-[#10141F]/85 hover:bg-[#161D2E] focus:bg-[#161D2E] text-sm text-white placeholder:text-neutral-400 border border-white/[0.08] focus:border-[var(--accent-color)]/60 outline-none transition-all backdrop-blur-md"
           />
           {searchQuery && (
             <button

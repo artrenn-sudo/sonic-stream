@@ -2,10 +2,7 @@ const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage } = require('electr
 const path = require('path');
 
 const isDev = process.argv.includes('--dev') || process.env.ELECTRON_DEV === '1';
-
-// 16x16 solid #1DB954 PNG icon for system tray
-const TRAY_ICON_DATA_URL =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAIklEQVR42mNk+M9QzwAFjAwMDAwMeADGgFHjRs0bNW/kAgAj8QMR2bR6VQAAAABJRU5ErkJggg==';
+const ICON_PATH = path.join(__dirname, 'assets', 'icon.png');
 
 let mainWindow = null;
 let tray = null;
@@ -32,6 +29,7 @@ async function startInProcessBackend() {
 }
 
 function createWindow() {
+  const appIcon = nativeImage.createFromPath(ICON_PATH);
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -39,6 +37,7 @@ function createWindow() {
     minHeight: 680,
     backgroundColor: '#000000',
     title: 'SonicStream',
+    icon: appIcon,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -62,8 +61,9 @@ function createWindow() {
 }
 
 function createTray() {
-  const icon = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
-  tray = new Tray(icon);
+  const appIcon = nativeImage.createFromPath(ICON_PATH);
+  const trayIcon = appIcon.resize({ width: 32, height: 32 });
+  tray = new Tray(trayIcon);
   tray.setToolTip('SonicStream');
 
   const contextMenu = Menu.buildFromTemplate([

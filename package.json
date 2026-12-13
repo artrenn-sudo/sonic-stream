@@ -16,6 +16,7 @@
     },
     "files": [
       "electron/**/*",
+      "electron/assets/**/*",
       "client/dist/**/*",
       "server/**/*",
       "!server/sonic.db",
@@ -25,7 +26,8 @@
       "**/node_modules/sqlite3/**"
     ],
     "win": {
-      "target": "nsis"
+      "target": "nsis",
+      "icon": "electron/assets/icon.png"
     }
   },
   "devDependencies": {

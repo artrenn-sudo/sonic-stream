@@ -1,11 +1,38 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { Mic2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Loader2, Mic2 } from 'lucide-react';
+import { api } from '../api/client';
 import { usePlayer } from '../context/PlayerContext';
 import { parseLyrics } from '../utils/lrcParser';
 
 export function LyricsView() {
-  const { currentTrack, currentTime, ambientColor, seek } = usePlayer();
+  const { currentTrack, currentTime, ambientColor, seek, updateTrackLyrics } = usePlayer();
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
+  const [fetchingLyrics, setFetchingLyrics] = useState(false);
+
+  useEffect(() => {
+    if (!currentTrack || (currentTrack.lyrics && currentTrack.lyrics.trim())) {
+      setFetchingLyrics(false);
+      return;
+    }
+
+    let active = true;
+    setFetchingLyrics(true);
+    api
+      .getTrackLyrics(currentTrack.id)
+      .then(({ lyrics }) => {
+        if (active && lyrics) {
+          updateTrackLyrics(currentTrack.id, lyrics);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setFetchingLyrics(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [currentTrack?.id, currentTrack?.lyrics, updateTrackLyrics]);
 
   const parsed = useMemo(
     () => parseLyrics(currentTrack?.lyrics),
@@ -69,7 +96,14 @@ export function LyricsView() {
           </p>
         </div>
 
-        {parsed.lines.length === 0 ? (
+        {fetchingLyrics ? (
+          <div className="rounded-xl bg-black/25 border border-white/10 p-8 flex flex-col items-center justify-center gap-2 text-center">
+            <Loader2 className="w-7 h-7 animate-spin" style={{ color: 'var(--accent-color)' }} />
+            <p className="text-sm font-medium text-neutral-300">
+              Fetching synced lyrics...
+            </p>
+          </div>
+        ) : parsed.lines.length === 0 ? (
           <div className="rounded-xl bg-black/25 border border-white/10 p-8 text-center">
             <Mic2 className="w-8 h-8 text-neutral-400 mx-auto mb-2" />
             <p className="text-sm font-medium text-neutral-300">

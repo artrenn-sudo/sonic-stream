@@ -13,7 +13,7 @@ let previousBounds = null;
 
 async function startInProcessBackend() {
   if (app.isPackaged) {
-    process.env.SONIC_DATA_DIR = app.getPath('userData');
+    process.env.SONIC_DATA_DIR = path.join(app.getPath('appData'), 'SonicStream');
   }
 
   const { startServer } = require(path.join(__dirname, '..', 'server', 'index.js'));
@@ -118,9 +118,9 @@ app.whenReady().then(async () => {
     if (!isMiniPlayer) {
       previousBounds = mainWindow.getBounds();
       isMiniPlayer = true;
-      mainWindow.setMinimumSize(360, 120);
+      mainWindow.setMinimumSize(360, 100);
       mainWindow.setAlwaysOnTop(true);
-      mainWindow.setSize(400, 140);
+      mainWindow.setSize(380, 110);
     } else {
       isMiniPlayer = false;
       mainWindow.setAlwaysOnTop(false);
@@ -131,6 +131,7 @@ app.whenReady().then(async () => {
         mainWindow.setSize(1280, 800);
       }
     }
+    mainWindow.webContents.send('window:mini-player-changed', isMiniPlayer);
     return isMiniPlayer;
   });
 

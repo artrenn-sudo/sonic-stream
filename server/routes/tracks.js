@@ -253,4 +253,78 @@ router.get('/tracks/:id/download', async (req, res) => {
   }
 });
 
+function cleanLyricsQuery(raw) {
+  return String(raw || '')
+    .replace(/\|.*$/g, '')
+    .replace(
+      /[\[(]\s*(?:official\s*(?:music\s*)?(?:video|mv|audio|lyric\s*video)|lyrics?|lyric\s*video|mv|hd|4k|audio|visualizer|feat\.?[^)\]]*)\s*[\])]/gi,
+      ''
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+router.get('/tracks/:id/lyrics', async (req, res) => {
+  try {
+    const track = await get(
+      `SELECT t.id, t.title, t.lyrics, ar.name AS artist_name
+       FROM tracks t
+       LEFT JOIN artists ar ON ar.id = t.artist_id
+       WHERE t.id = ?`,
+      [req.params.id]
+    );
+    if (!track) {
+      return res.status(404).json({ error: 'Track not found' });
+    }
+
+    if (track.lyrics && track.lyrics.trim()) {
+      return res.json({ lyrics: track.lyrics });
+    }
+
+    const cleanTitle = cleanLyricsQuery(track.title);
+    const cleanArtist = cleanLyricsQuery(track.artist_name || '');
+    let fetchedLyrics = '';
+
+    try {
+      const getUrl = `https://lrclib.net/api/get?artist_name=${encodeURIComponent(
+        cleanArtist
+      )}&track_name=${encodeURIComponent(cleanTitle)}`;
+      const getRes = await fetch(getUrl, { signal: AbortSignal.timeout(4000) });
+      if (getRes.ok) {
+        const data = await getRes.json();
+        fetchedLyrics = (data?.syncedLyrics || data?.plainLyrics || '').trim();
+      }
+    } catch {
+      // Fall back to LRCLIB search endpoint.
+    }
+
+    if (!fetchedLyrics) {
+      try {
+        const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(
+          `${cleanTitle} ${cleanArtist}`.trim()
+        )}`;
+        const searchRes = await fetch(searchUrl, { signal: AbortSignal.timeout(4000) });
+        if (searchRes.ok) {
+          const list = await searchRes.json();
+          const first = Array.isArray(list) ? list[0] : null;
+          if (first) {
+            fetchedLyrics = (first.syncedLyrics || first.plainLyrics || '').trim();
+          }
+        }
+      } catch {
+        // Ignore LRCLIB network/timeout errors.
+      }
+    }
+
+    if (fetchedLyrics) {
+      await run('UPDATE tracks SET lyrics = ? WHERE id = ?', [fetchedLyrics, track.id]);
+    }
+
+    return res.json({ lyrics: fetchedLyrics });
+  } catch (err) {
+    console.error('Fetch lyrics error:', err);
+    return res.status(500).json({ error: 'Failed to fetch lyrics' });
+  }
+});
+
 module.exports = router;

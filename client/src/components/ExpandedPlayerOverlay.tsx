@@ -338,7 +338,7 @@ export function ExpandedPlayerOverlay({
                 <EqSpeedPopover
                   isOpen={eqOpen}
                   onClose={() => setEqOpen(false)}
-                  anchorClassName="bottom-11 right-0"
+                  anchorClassName="absolute bottom-11 right-0 z-50"
                 />
               </div>
             </div>

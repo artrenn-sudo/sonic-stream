@@ -68,6 +68,7 @@ interface PlayerContextValue {
   setExpandedOpen: (open: boolean) => void;
   setQueueOpen: (open: boolean) => void;
   updateTrackLiked: (trackId: number, liked: boolean) => void;
+  updateTrackLyrics: (trackId: number, lyrics: string) => void;
 }
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
@@ -508,6 +509,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
+  const updateTrackLyrics = useCallback((trackId: number, lyrics: string) => {
+    setCurrentTrack((prev) =>
+      prev && prev.id === trackId ? { ...prev, lyrics } : prev
+    );
+    setUserQueue((prev) =>
+      prev.map((t) => (t.id === trackId ? { ...t, lyrics } : t))
+    );
+    setContextQueue((prev) =>
+      prev.map((t) => (t.id === trackId ? { ...t, lyrics } : t))
+    );
+  }, []);
+
   return (
     <PlayerContext.Provider
       value={{
@@ -549,6 +562,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setExpandedOpen,
         setQueueOpen,
         updateTrackLiked,
+        updateTrackLyrics,
       }}
     >
       {children}

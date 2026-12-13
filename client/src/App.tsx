@@ -7,6 +7,7 @@ import { ExpandedPlayerOverlay } from './components/ExpandedPlayerOverlay';
 import { HomeView } from './components/HomeView';
 import { LeftSidebar } from './components/LeftSidebar';
 import { LyricsView } from './components/LyricsView';
+import { MiniPlayerCard } from './components/MiniPlayerCard';
 import { PlayerBar } from './components/PlayerBar';
 import { ProfileView } from './components/ProfileView';
 import { QueuePanel } from './components/QueuePanel';
@@ -81,6 +82,7 @@ export function App() {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [user, setUser] = useState<User | null>(null);
+  const [isMiniPlayerMode, setIsMiniPlayerMode] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [createPlaylistOpen, setCreatePlaylistOpen] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
@@ -269,6 +271,18 @@ export function App() {
     return bridge.onTogglePlay(() => togglePlay());
   }, [togglePlay]);
 
+  useEffect(() => {
+    const electronAPI = (
+      window as unknown as {
+        electronAPI?: { onMiniPlayerChanged?: (cb: (isMini: boolean) => void) => () => void };
+      }
+    ).electronAPI;
+    if (!electronAPI?.onMiniPlayerChanged) return;
+    return electronAPI.onMiniPlayerChanged((isMini) => {
+      setIsMiniPlayerMode(isMini);
+    });
+  }, []);
+
   const canGoBack = historyIndex > 0;
   const canGoForward = historyIndex < history.length - 1;
 
@@ -390,6 +404,10 @@ export function App() {
   const userPlaylists = user
     ? homeData.playlists.filter((p) => p.user_id === user.id)
     : [];
+
+  if (isMiniPlayerMode) {
+    return <MiniPlayerCard />;
+  }
 
   return (
     <div className="h-screen w-screen bg-[#07090E] text-white flex flex-col overflow-hidden">

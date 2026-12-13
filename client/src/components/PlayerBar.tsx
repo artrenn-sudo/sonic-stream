@@ -304,12 +304,6 @@ export function PlayerBar({
               <Sliders className="w-4 h-4" />
             </button>
 
-            <EqSpeedPopover
-              isOpen={eqOpen}
-              onClose={() => setEqOpen(false)}
-              anchorClassName="bottom-14 right-0"
-            />
-
             <button
               type="button"
               onClick={() => setQueueOpen(!isQueueOpen)}
@@ -392,6 +386,12 @@ export function PlayerBar({
           </div>
         </motion.footer>
       )}
+
+      <EqSpeedPopover
+        isOpen={eqOpen}
+        onClose={() => setEqOpen(false)}
+        anchorClassName="fixed bottom-24 right-6 z-50"
+      />
 
       {browserMiniOpen && currentTrack && (
         <div

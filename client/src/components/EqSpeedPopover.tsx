@@ -13,7 +13,7 @@ const SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 export function EqSpeedPopover({
   isOpen,
   onClose,
-  anchorClassName = 'bottom-12 right-0',
+  anchorClassName = 'absolute bottom-12 right-0 z-50',
 }: EqSpeedPopoverProps) {
   const {
     eqGains,
@@ -42,7 +42,7 @@ export function EqSpeedPopover({
     <div
       ref={ref}
       onPointerDown={(e) => e.stopPropagation()}
-      className={`absolute ${anchorClassName} z-50 w-80 rounded-xl bg-[#242424] border border-white/10 shadow-2xl p-4 space-y-4 select-none`}
+      className={`${anchorClassName} w-80 rounded-xl bg-[#242424] border border-white/10 shadow-2xl p-4 space-y-4 select-none`}
     >
       {/* EQ Header + Presets */}
       <div>

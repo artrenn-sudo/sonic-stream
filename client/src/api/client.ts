@@ -157,6 +157,9 @@ export const api = {
 
   getDownloadUrl: (trackId: number) => `${API_BASE}/api/tracks/${trackId}/download`,
 
+  getTrackLyrics: (trackId: number) =>
+    request<{ lyrics: string }>(`/api/tracks/${trackId}/lyrics`),
+
   discoverSearch: (query: string, limit = 8) =>
     request<{ results: DiscoverResult[] }>(
       `/api/discover/search?q=${encodeURIComponent(query)}&limit=${limit}`

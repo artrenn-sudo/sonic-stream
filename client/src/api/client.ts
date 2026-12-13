@@ -4,6 +4,7 @@ import type {
   HomeResponse,
   Playlist,
   PlaylistDetailResponse,
+  SearchResponse,
   Track,
   User,
 } from '../types/music';
@@ -124,4 +125,34 @@ export const api = {
   getAlbum: (id: number) => request<AlbumDetailResponse>(`/api/albums/${id}`),
 
   getLikes: () => request<{ tracks: Track[] }>('/api/likes'),
+
+  toggleLike: (trackId: number) =>
+    request<{ liked: boolean }>(`/api/likes/${trackId}`, {
+      method: 'POST',
+    }),
+
+  search: (query: string) =>
+    request<SearchResponse>(`/api/search?q=${encodeURIComponent(query)}`),
+
+  uploadTrack: (formData: FormData) =>
+    request<{ track: Track }>('/api/tracks/upload', {
+      method: 'POST',
+      body: formData,
+    }),
+
+  addTrackToPlaylist: (playlistId: number, trackId: number) =>
+    request<{ added: boolean; duplicate?: boolean; message?: string }>(
+      `/api/playlists/${playlistId}/tracks`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ track_id: trackId }),
+      }
+    ),
+
+  removeTrackFromPlaylist: (playlistId: number, trackId: number) =>
+    request<{ removed: boolean }>(`/api/playlists/${playlistId}/tracks/${trackId}`, {
+      method: 'DELETE',
+    }),
+
+  getDownloadUrl: (trackId: number) => `${API_BASE}/api/tracks/${trackId}/download`,
 };

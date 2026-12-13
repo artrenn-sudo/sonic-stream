@@ -3,16 +3,20 @@ import {
   Bell,
   ChevronLeft,
   ChevronRight,
+  Disc3,
   Home,
+  ListMusic,
   LogIn,
   LogOut,
+  Mic2,
+  Play,
   Plus,
   Search,
   User as UserIcon,
   X,
 } from 'lucide-react';
-import { resolveMediaUrl } from '../api/client';
-import type { User } from '../types/music';
+import { api, resolveMediaUrl } from '../api/client';
+import type { RouteView, SearchResponse, Track, User } from '../types/music';
 
 interface TopBarProps {
   user: User | null;
@@ -22,11 +26,14 @@ interface TopBarProps {
   onBack: () => void;
   onForward: () => void;
   onSearchChange: (value: string) => void;
+  onSearchSubmit: (query: string) => void;
   onHomeClick: () => void;
   onUploadClick: () => void;
   onOpenProfile: () => void;
   onOpenAuth: () => void;
   onLogout: () => void;
+  onNavigate: (view: RouteView) => void;
+  onSelectTrack: (track: Track) => void;
 }
 
 export function TopBar({
@@ -37,29 +44,84 @@ export function TopBar({
   onBack,
   onForward,
   onSearchChange,
+  onSearchSubmit,
   onHomeClick,
   onUploadClick,
   onOpenProfile,
   onOpenAuth,
   onLogout,
+  onNavigate,
+  onSelectTrack,
 }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [suggestions, setSuggestions] = useState<SearchResponse>({
+    tracks: [],
+    artists: [],
+    albums: [],
+    playlists: [],
+  });
+
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!menuOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
       }
+      if (searchRef.current && !searchRef.current.contains(e.target as Node)) {
+        setDropdownOpen(false);
+      }
     };
     window.addEventListener('mousedown', handleClickOutside);
     return () => window.removeEventListener('mousedown', handleClickOutside);
-  }, [menuOpen]);
+  }, []);
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setSuggestions({ tracks: [], artists: [], albums: [], playlists: [] });
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      api
+        .search(trimmed)
+        .then((res) => setSuggestions(res))
+        .catch(() =>
+          setSuggestions({ tracks: [], artists: [], albums: [], playlists: [] })
+        );
+    }, 250);
+
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
   const hasCustomAvatar =
     Boolean(user?.avatar_url) && !user?.avatar_url.startsWith('preset:');
   const initial = (user?.display_name || user?.username || 'G').slice(0, 1).toUpperCase();
+
+  const topTracks = suggestions.tracks.slice(0, 3);
+  const topArtists = suggestions.artists.slice(0, 2);
+  const topCollections = [
+    ...suggestions.albums.map((a) => ({
+      key: `al-${a.id}`,
+      title: a.title,
+      subtitle: `Album • ${a.artist_name || 'Artist'}`,
+      route: { type: 'album', id: a.id } as RouteView,
+      kind: 'album' as const,
+    })),
+    ...suggestions.playlists.map((p) => ({
+      key: `pl-${p.id}`,
+      title: p.title,
+      subtitle: `Playlist • ${p.owner_name || 'Listener'}`,
+      route: { type: 'playlist', id: p.id } as RouteView,
+      kind: 'playlist' as const,
+    })),
+  ].slice(0, 2);
+
+  const hasSuggestions =
+    topTracks.length > 0 || topArtists.length > 0 || topCollections.length > 0;
 
   return (
     <header className="h-14 shrink-0 px-2 flex items-center justify-between gap-4 bg-black select-none relative z-30">
@@ -93,7 +155,7 @@ export function TopBar({
         </button>
       </div>
 
-      {/* Center: Home + Search Pill */}
+      {/* Center: Home + Search Pill + Autocomplete */}
       <div className="flex items-center gap-2.5 flex-1 max-w-xl justify-center">
         <button
           type="button"
@@ -104,24 +166,161 @@ export function TopBar({
           <Home className="w-5 h-5" />
         </button>
 
-        <div className="relative flex-1 max-w-md group">
+        <div className="relative flex-1 max-w-md group" ref={searchRef}>
           <Search className="w-4 h-4 text-neutral-400 group-focus-within:text-white absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none transition-colors" />
           <input
             type="text"
             value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
+            onFocus={() => {
+              if (searchQuery.trim()) setDropdownOpen(true);
+            }}
+            onChange={(e) => {
+              onSearchChange(e.target.value);
+              setDropdownOpen(Boolean(e.target.value.trim()));
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setDropdownOpen(false);
+              } else if (e.key === 'Enter') {
+                setDropdownOpen(false);
+                onSearchSubmit(searchQuery.trim());
+              }
+            }}
             placeholder="What do you want to play?"
             className="w-full h-10 pl-10 pr-9 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] focus:bg-[#242424] text-sm text-white placeholder:text-neutral-400 border border-transparent focus:border-white/25 outline-none transition-all"
           />
           {searchQuery && (
             <button
               type="button"
-              onClick={() => onSearchChange('')}
+              onClick={() => {
+                onSearchChange('');
+                setDropdownOpen(false);
+              }}
               aria-label="Clear search"
               className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
+          )}
+
+          {/* Autocomplete Dropdown */}
+          {dropdownOpen && searchQuery.trim() && (
+            <div className="absolute left-0 right-0 mt-2 rounded-xl bg-[#242424] border border-white/10 shadow-2xl overflow-hidden z-50">
+              {!hasSuggestions ? (
+                <div className="px-4 py-3 text-xs text-neutral-400">
+                  No quick matches for &ldquo;{searchQuery.trim()}&rdquo;
+                </div>
+              ) : (
+                <div className="py-1.5 divide-y divide-white/5">
+                  {topTracks.length > 0 && (
+                    <div className="px-2 py-1">
+                      <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                        Tracks
+                      </p>
+                      {topTracks.map((track) => (
+                        <button
+                          key={`dd-tr-${track.id}`}
+                          type="button"
+                          onClick={() => {
+                            onSelectTrack(track);
+                            setDropdownOpen(false);
+                          }}
+                          className="w-full px-2 py-1.5 rounded-md hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                        >
+                          <div className="w-8 h-8 rounded bg-[#181818] flex items-center justify-center shrink-0">
+                            <Play className="w-3.5 h-3.5 text-white fill-white" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-white truncate">
+                              {track.title}
+                            </p>
+                            <p className="text-[11px] text-neutral-400 truncate">
+                              {track.artist_name || 'Artist'}
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {topArtists.length > 0 && (
+                    <div className="px-2 py-1">
+                      <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                        Artists
+                      </p>
+                      {topArtists.map((ar) => (
+                        <button
+                          key={`dd-ar-${ar.id}`}
+                          type="button"
+                          onClick={() => {
+                            onNavigate({ type: 'artist', id: ar.id });
+                            setDropdownOpen(false);
+                          }}
+                          className="w-full px-2 py-1.5 rounded-md hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                        >
+                          <div className="w-8 h-8 rounded-full bg-fuchsia-700/40 flex items-center justify-center shrink-0">
+                            <Mic2 className="w-3.5 h-3.5 text-white" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-white truncate">
+                              {ar.name}
+                            </p>
+                            <p className="text-[11px] text-neutral-400">Artist</p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {topCollections.length > 0 && (
+                    <div className="px-2 py-1">
+                      <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                        Albums &amp; Playlists
+                      </p>
+                      {topCollections.map((col) => (
+                        <button
+                          key={col.key}
+                          type="button"
+                          onClick={() => {
+                            onNavigate(col.route);
+                            setDropdownOpen(false);
+                          }}
+                          className="w-full px-2 py-1.5 rounded-md hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                        >
+                          <div className="w-8 h-8 rounded bg-indigo-700/40 flex items-center justify-center shrink-0">
+                            {col.kind === 'album' ? (
+                              <Disc3 className="w-3.5 h-3.5 text-white" />
+                            ) : (
+                              <ListMusic className="w-3.5 h-3.5 text-white" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-white truncate">
+                              {col.title}
+                            </p>
+                            <p className="text-[11px] text-neutral-400 truncate">
+                              {col.subtitle}
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setDropdownOpen(false);
+                  onSearchSubmit(searchQuery.trim());
+                }}
+                className="w-full px-4 py-2.5 bg-white/5 hover:bg-white/10 text-xs font-semibold text-left transition-colors cursor-pointer"
+                style={{ color: 'var(--accent-color)' }}
+              >
+                See all results for &ldquo;{searchQuery.trim()}&rdquo;
+              </button>
+            </div>
           )}
         </div>
       </div>

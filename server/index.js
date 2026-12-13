@@ -5,6 +5,7 @@ const { initDb, all } = require('./db');
 const authRoutes = require('./routes/auth');
 const profileRoutes = require('./routes/profile');
 const libraryRoutes = require('./routes/library');
+const tracksRoutes = require('./routes/tracks');
 
 const PORT = process.env.PORT || 4000;
 const app = express();
@@ -46,6 +47,7 @@ app.get('/api/home', async (req, res) => {
 
 app.use('/api/auth', authRoutes);
 app.use('/api/profile', profileRoutes);
+app.use('/api', tracksRoutes);
 app.use('/api', libraryRoutes);
 
 app.use((err, _req, res, _next) => {

@@ -87,11 +87,11 @@ export function PlayerBar({
           title={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
           className={`ml-1 p-1.5 rounded-full transition-colors cursor-pointer ${
             isLiked
-              ? 'text-[#1DB954]'
+              ? 'text-[var(--accent-color)]'
               : 'text-neutral-400 hover:text-white'
           }`}
         >
-          <Heart className={`w-4 h-4 ${isLiked ? 'fill-[#1DB954]' : ''}`} />
+          <Heart className={`w-4 h-4 ${isLiked ? 'fill-[var(--accent-color)]' : ''}`} />
         </button>
       </div>
 

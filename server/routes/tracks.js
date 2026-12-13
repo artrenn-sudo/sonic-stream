@@ -1,0 +1,257 @@
+const fs = require('fs');
+const path = require('path');
+const express = require('express');
+const multer = require('multer');
+const { all, get, run } = require('../db');
+const { optionalAuth, requireAuth } = require('../middleware/auth');
+
+const router = express.Router();
+
+const UPLOADS_ROOT = path.join(__dirname, '..', 'uploads');
+const AUDIO_DIR = path.join(UPLOADS_ROOT, 'audio');
+const COVERS_DIR = path.join(UPLOADS_ROOT, 'covers');
+const GIFS_DIR = path.join(UPLOADS_ROOT, 'gifs');
+
+[AUDIO_DIR, COVERS_DIR, GIFS_DIR].forEach((dir) => fs.mkdirSync(dir, { recursive: true }));
+
+const uploadStorage = multer.diskStorage({
+  destination: (_req, file, cb) => {
+    if (file.fieldname === 'audio') {
+      cb(null, AUDIO_DIR);
+    } else if (file.fieldname === 'cover') {
+      cb(null, COVERS_DIR);
+    } else if (file.fieldname === 'canvas_gif') {
+      cb(null, GIFS_DIR);
+    } else {
+      cb(new Error(`Unexpected upload field: ${file.fieldname}`));
+    }
+  },
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    const base = path
+      .basename(file.originalname, ext)
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 40);
+    cb(null, `${Date.now()}-${base || 'media'}${ext}`);
+  },
+});
+
+const uploadTrackFiles = multer({
+  storage: uploadStorage,
+  limits: { fileSize: 50 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    if (file.fieldname === 'audio') {
+      const allowedAudio = ['.mp3', '.wav', '.flac', '.ogg', '.m4a'];
+      if (allowedAudio.includes(ext)) return cb(null, true);
+      return cb(new Error('Audio must be .mp3, .wav, .flac, .ogg, or .m4a'));
+    }
+    if (file.fieldname === 'cover') {
+      const allowedCover = ['.jpg', '.jpeg', '.png', '.webp'];
+      if (allowedCover.includes(ext)) return cb(null, true);
+      return cb(new Error('Cover must be .jpg, .png, or .webp'));
+    }
+    if (file.fieldname === 'canvas_gif') {
+      const allowedGif = ['.gif', '.webp'];
+      if (allowedGif.includes(ext)) return cb(null, true);
+      return cb(new Error('Canvas must be .gif or .webp'));
+    }
+    return cb(new Error('Unsupported upload field'));
+  },
+});
+
+router.get('/search', optionalAuth, async (req, res) => {
+  try {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!q) {
+      return res.json({ tracks: [], artists: [], albums: [], playlists: [] });
+    }
+
+    const pattern = `%${q}%`;
+    const userId = req.userId || 0;
+
+    const [tracks, artists, albums, playlists] = await Promise.all([
+      all(
+        `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
+                t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count, t.created_at,
+                ar.name AS artist_name,
+                al.title AS album_title,
+                CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
+         FROM tracks t
+         LEFT JOIN artists ar ON ar.id = t.artist_id
+         LEFT JOIN albums al ON al.id = t.album_id
+         LEFT JOIN user_likes ul ON ul.track_id = t.id AND ul.user_id = ?
+         WHERE t.title LIKE ? COLLATE NOCASE
+            OR t.genre LIKE ? COLLATE NOCASE
+            OR ar.name LIKE ? COLLATE NOCASE
+            OR al.title LIKE ? COLLATE NOCASE
+         ORDER BY t.play_count DESC, t.id DESC
+         LIMIT 30`,
+        [userId, pattern, pattern, pattern, pattern]
+      ),
+      all(
+        `SELECT id, name, avatar_url, bio
+         FROM artists
+         WHERE name LIKE ? COLLATE NOCASE
+         ORDER BY name ASC
+         LIMIT 20`,
+        [pattern]
+      ),
+      all(
+        `SELECT a.id, a.title, a.artist_id, a.cover_url, a.release_year,
+                ar.name AS artist_name
+         FROM albums a
+         LEFT JOIN artists ar ON ar.id = a.artist_id
+         WHERE a.title LIKE ? COLLATE NOCASE OR ar.name LIKE ? COLLATE NOCASE
+         ORDER BY a.release_year DESC, a.id DESC
+         LIMIT 20`,
+        [pattern, pattern]
+      ),
+      all(
+        `SELECT p.id, p.user_id, p.title, p.description, p.cover_url, p.created_at,
+                u.display_name AS owner_name
+         FROM playlists p
+         LEFT JOIN users u ON u.id = p.user_id
+         WHERE p.title LIKE ? COLLATE NOCASE OR p.description LIKE ? COLLATE NOCASE
+         ORDER BY p.created_at DESC
+         LIMIT 20`,
+        [pattern, pattern]
+      ),
+    ]);
+
+    return res.json({
+      tracks: tracks.map((t) => ({ ...t, is_liked: Boolean(t.is_liked) })),
+      artists,
+      albums,
+      playlists,
+    });
+  } catch (err) {
+    console.error('Search error:', err);
+    return res.status(500).json({ error: 'Search failed' });
+  }
+});
+
+router.post(
+  '/tracks/upload',
+  requireAuth,
+  uploadTrackFiles.fields([
+    { name: 'audio', maxCount: 1 },
+    { name: 'cover', maxCount: 1 },
+    { name: 'canvas_gif', maxCount: 1 },
+  ]),
+  async (req, res) => {
+    try {
+      const files = req.files || {};
+      const audioFile = files.audio?.[0];
+      if (!audioFile) {
+        return res.status(400).json({ error: 'Audio file is required' });
+      }
+
+      const rawTitle = typeof req.body.title === 'string' ? req.body.title.trim() : '';
+      const fallbackTitle = path.basename(
+        audioFile.originalname,
+        path.extname(audioFile.originalname)
+      );
+      const title = rawTitle || fallbackTitle || 'Untitled Track';
+      const artistName =
+        (typeof req.body.artist_name === 'string' && req.body.artist_name.trim()) ||
+        'Independent Artist';
+      const albumTitle =
+        typeof req.body.album_title === 'string' ? req.body.album_title.trim() : '';
+      const genre = typeof req.body.genre === 'string' ? req.body.genre.trim() : '';
+      const lyrics = typeof req.body.lyrics === 'string' ? req.body.lyrics.trim() : '';
+      const durationSec = Math.max(0, Math.round(Number(req.body.duration_sec) || 0));
+
+      const coverFile = files.cover?.[0];
+      const gifFile = files.canvas_gif?.[0];
+      const fileUrl = `/uploads/audio/${audioFile.filename}`;
+      const coverUrl = coverFile ? `/uploads/covers/${coverFile.filename}` : '';
+      const canvasGifUrl = gifFile ? `/uploads/gifs/${gifFile.filename}` : '';
+
+      let artist = await get(
+        'SELECT id FROM artists WHERE name = ? COLLATE NOCASE',
+        [artistName]
+      );
+      if (!artist) {
+        const artistRes = await run(
+          'INSERT INTO artists (name, avatar_url, bio) VALUES (?, ?, ?)',
+          [artistName, '', '']
+        );
+        artist = { id: artistRes.lastID };
+      }
+
+      let albumId = null;
+      if (albumTitle) {
+        let album = await get(
+          'SELECT id FROM albums WHERE title = ? COLLATE NOCASE AND artist_id = ?',
+          [albumTitle, artist.id]
+        );
+        if (!album) {
+          const albumRes = await run(
+            'INSERT INTO albums (title, artist_id, cover_url, release_year) VALUES (?, ?, ?, ?)',
+            [albumTitle, artist.id, coverUrl, new Date().getFullYear()]
+          );
+          album = { id: albumRes.lastID };
+        }
+        albumId = album.id;
+      }
+
+      const insertRes = await run(
+        `INSERT INTO tracks
+          (title, artist_id, album_id, file_url, cover_url, canvas_gif_url, duration_sec, genre, lyrics)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [title, artist.id, albumId, fileUrl, coverUrl, canvasGifUrl, durationSec, genre, lyrics]
+      );
+
+      const created = await get(
+        `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
+                t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count, t.created_at,
+                ar.name AS artist_name,
+                al.title AS album_title
+         FROM tracks t
+         LEFT JOIN artists ar ON ar.id = t.artist_id
+         LEFT JOIN albums al ON al.id = t.album_id
+         WHERE t.id = ?`,
+        [insertRes.lastID]
+      );
+
+      return res.status(201).json({ track: { ...created, is_liked: false } });
+    } catch (err) {
+      console.error('Upload track error:', err);
+      return res.status(500).json({ error: 'Failed to upload track' });
+    }
+  }
+);
+
+router.get('/tracks/:id/download', async (req, res) => {
+  try {
+    const track = await get(
+      `SELECT t.id, t.title, t.file_url, ar.name AS artist_name
+       FROM tracks t
+       LEFT JOIN artists ar ON ar.id = t.artist_id
+       WHERE t.id = ?`,
+      [req.params.id]
+    );
+    if (!track || !track.file_url) {
+      return res.status(404).json({ error: 'Track not found' });
+    }
+
+    const relativePath = track.file_url.replace(/^\/+/, '');
+    const diskPath = path.join(__dirname, '..', relativePath);
+    if (!fs.existsSync(diskPath)) {
+      return res.status(404).json({ error: 'Audio file missing on server' });
+    }
+
+    const ext = path.extname(diskPath) || '.mp3';
+    const safeArtist = (track.artist_name || 'Sonic Stream').replace(/[\\/:*?"<>|]/g, '_');
+    const safeTitle = (track.title || 'Track').replace(/[\\/:*?"<>|]/g, '_');
+    const downloadName = `${safeArtist} - ${safeTitle}${ext}`;
+
+    return res.download(diskPath, downloadName);
+  } catch (err) {
+    console.error('Download track error:', err);
+    return res.status(500).json({ error: 'Failed to download track' });
+  }
+});
+
+module.exports = router;

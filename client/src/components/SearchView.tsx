@@ -1,0 +1,426 @@
+import { useEffect, useState } from 'react';
+import {
+  Disc3,
+  Heart,
+  History,
+  ListMusic,
+  Mic2,
+  MoreHorizontal,
+  Play,
+  Sparkles,
+} from 'lucide-react';
+import { api } from '../api/client';
+import type { RouteView, SearchResponse, Track } from '../types/music';
+
+interface SearchViewProps {
+  query: string;
+  recentSearches: string[];
+  onSelectQuery: (q: string) => void;
+  onClearRecent: () => void;
+  onNavigate: (view: RouteView) => void;
+  onPlayTrack: (track: Track) => void;
+  onToggleLike: (track: Track) => void;
+  onOpenContextMenu: (track: Track, x: number, y: number) => void;
+}
+
+type SearchTab = 'All' | 'Tracks' | 'Artists' | 'Albums' | 'Playlists';
+
+const BROWSE_GENRES = [
+  { name: 'Chillwave', gradient: 'from-emerald-600 to-teal-900' },
+  { name: 'Synthwave', gradient: 'from-fuchsia-600 to-purple-950' },
+  { name: 'Lo-Fi Beats', gradient: 'from-indigo-600 to-slate-900' },
+  { name: 'Electronic', gradient: 'from-cyan-500 to-blue-950' },
+  { name: 'Indie', gradient: 'from-amber-500 to-orange-950' },
+  { name: 'Ambient', gradient: 'from-rose-500 to-red-950' },
+];
+
+function formatDuration(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds || 0));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+export function SearchView({
+  query,
+  recentSearches,
+  onSelectQuery,
+  onClearRecent,
+  onNavigate,
+  onPlayTrack,
+  onToggleLike,
+  onOpenContextMenu,
+}: SearchViewProps) {
+  const [activeTab, setActiveTab] = useState<SearchTab>('All');
+  const [loading, setLoading] = useState(false);
+  const [results, setResults] = useState<SearchResponse>({
+    tracks: [],
+    artists: [],
+    albums: [],
+    playlists: [],
+  });
+
+  const trimmed = query.trim();
+
+  useEffect(() => {
+    if (!trimmed) {
+      setResults({ tracks: [], artists: [], albums: [], playlists: [] });
+      return;
+    }
+
+    let active = true;
+    setLoading(true);
+    api
+      .search(trimmed)
+      .then((data) => {
+        if (active) setResults(data);
+      })
+      .catch(() => {
+        if (active) setResults({ tracks: [], artists: [], albums: [], playlists: [] });
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [trimmed]);
+
+  if (!trimmed) {
+    return (
+      <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar p-6 space-y-8">
+        {recentSearches.length > 0 && (
+          <section>
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                <History className="w-4 h-4 text-neutral-400" />
+                <span>Recent Searches</span>
+              </h2>
+              <button
+                type="button"
+                onClick={onClearRecent}
+                className="text-xs text-neutral-400 hover:text-white cursor-pointer"
+              >
+                Clear all
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {recentSearches.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => onSelectQuery(item)}
+                  className="px-3.5 py-1.5 rounded-full bg-[#1f1f1f] hover:bg-[#2a2a2a] text-xs font-medium text-white cursor-pointer"
+                >
+                  {item}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <section>
+          <h2 className="text-lg font-bold text-white mb-4">Browse Genres</h2>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+            {BROWSE_GENRES.map((genre) => (
+              <button
+                key={genre.name}
+                type="button"
+                onClick={() => onSelectQuery(genre.name)}
+                className={`h-28 rounded-xl bg-gradient-to-br ${genre.gradient} p-4 text-left hover:scale-[1.02] transition-transform cursor-pointer relative overflow-hidden`}
+              >
+                <span className="text-base font-bold text-white">{genre.name}</span>
+                <Sparkles className="w-10 h-10 text-white/20 absolute -right-1 -bottom-1" />
+              </button>
+            ))}
+          </div>
+        </section>
+      </main>
+    );
+  }
+
+  const topTrack = results.tracks[0];
+  const topArtist = results.artists[0];
+
+  const hasResults =
+    results.tracks.length > 0 ||
+    results.artists.length > 0 ||
+    results.albums.length > 0 ||
+    results.playlists.length > 0;
+
+  return (
+    <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar p-6 space-y-6">
+      {/* Filter Tabs */}
+      <div className="flex items-center gap-2 flex-wrap select-none">
+        {(['All', 'Tracks', 'Artists', 'Albums', 'Playlists'] as const).map((tab) => {
+          const active = activeTab === tab;
+          return (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setActiveTab(tab)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                active ? 'bg-white text-black' : 'bg-[#232323] text-white hover:bg-[#2e2e2e]'
+              }`}
+            >
+              {tab}
+            </button>
+          );
+        })}
+      </div>
+
+      {loading ? (
+        <div className="space-y-4 animate-pulse">
+          <div className="h-44 rounded-xl bg-white/5" />
+          <div className="h-32 rounded-xl bg-white/5" />
+        </div>
+      ) : !hasResults ? (
+        <div className="rounded-xl bg-[#181818] border border-white/10 p-10 text-center max-w-md mx-auto mt-10">
+          <h2 className="text-base font-bold text-white mb-1">
+            No results found for &ldquo;{trimmed}&rdquo;
+          </h2>
+          <p className="text-xs text-neutral-400">
+            Check your spelling or try another track, artist, or genre.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-8">
+          {/* Top Result + Top Tracks in All Tab */}
+          {activeTab === 'All' && (topTrack || topArtist) && (
+            <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-6">
+              <section>
+                <h2 className="text-lg font-bold text-white mb-3">Top result</h2>
+                {topTrack ? (
+                  <div
+                    onClick={() => onPlayTrack(topTrack)}
+                    className="rounded-xl bg-[#181818] hover:bg-[#242424] p-5 transition-colors cursor-pointer group relative"
+                  >
+                    <div className="w-24 h-24 rounded-lg bg-gradient-to-br from-emerald-500/80 to-teal-950 flex items-center justify-center mb-4 shadow-lg">
+                      <Disc3 className="w-10 h-10 text-white/90" />
+                    </div>
+                    <h3 className="text-2xl font-black text-white truncate">
+                      {topTrack.title}
+                    </h3>
+                    <p className="text-xs text-neutral-400 mt-1">
+                      Song • {topTrack.artist_name || 'Artist'}
+                    </p>
+                    <span
+                      className="w-11 h-11 rounded-full text-black flex items-center justify-center absolute right-5 bottom-5 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
+                      style={{ backgroundColor: 'var(--accent-color)' }}
+                    >
+                      <Play className="w-5 h-5 fill-black ml-0.5" />
+                    </span>
+                  </div>
+                ) : (
+                  topArtist && (
+                    <div
+                      onClick={() => onNavigate({ type: 'artist', id: topArtist.id })}
+                      className="rounded-xl bg-[#181818] hover:bg-[#242424] p-5 transition-colors cursor-pointer"
+                    >
+                      <div className="w-24 h-24 rounded-full bg-gradient-to-br from-fuchsia-500/80 to-purple-950 flex items-center justify-center mb-4">
+                        <Mic2 className="w-10 h-10 text-white/90" />
+                      </div>
+                      <h3 className="text-2xl font-black text-white truncate">
+                        {topArtist.name}
+                      </h3>
+                      <p className="text-xs text-neutral-400 mt-1">Artist</p>
+                    </div>
+                  )
+                )}
+              </section>
+
+              {results.tracks.length > 0 && (
+                <section>
+                  <h2 className="text-lg font-bold text-white mb-3">Songs</h2>
+                  <div className="space-y-1">
+                    {results.tracks.slice(0, 4).map((track) => (
+                      <div
+                        key={track.id}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          onOpenContextMenu(track, e.clientX, e.clientY);
+                        }}
+                        className="px-3 py-2 rounded-md hover:bg-white/10 flex items-center gap-3 group"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onPlayTrack(track)}
+                          className="w-9 h-9 rounded bg-[#242424] flex items-center justify-center shrink-0 cursor-pointer"
+                        >
+                          <Play className="w-3.5 h-3.5 text-white fill-white" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onPlayTrack(track)}
+                          className="min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <p className="text-sm font-medium text-white truncate">
+                            {track.title}
+                          </p>
+                          <p className="text-xs text-neutral-400 truncate">
+                            {track.artist_name || 'Artist'}
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onToggleLike(track)}
+                          className="p-1.5 text-neutral-400 hover:text-white cursor-pointer"
+                        >
+                          <Heart
+                            className={`w-4 h-4 ${
+                              track.is_liked ? 'fill-[var(--accent-color)] text-[var(--accent-color)]' : ''
+                            }`}
+                          />
+                        </button>
+                        <span className="text-xs text-neutral-400 tabular-nums w-10 text-right">
+                          {formatDuration(track.duration_sec)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => onOpenContextMenu(track, e.clientX, e.clientY)}
+                          className="p-1 text-neutral-400 hover:text-white cursor-pointer"
+                        >
+                          <MoreHorizontal className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </div>
+          )}
+
+          {/* Full Tracks Tab */}
+          {activeTab === 'Tracks' && results.tracks.length > 0 && (
+            <section className="space-y-1">
+              {results.tracks.map((track) => (
+                <div
+                  key={track.id}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    onOpenContextMenu(track, e.clientX, e.clientY);
+                  }}
+                  className="px-3 py-2 rounded-md hover:bg-white/10 flex items-center gap-3 group"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onPlayTrack(track)}
+                    className="w-9 h-9 rounded bg-[#242424] flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <Play className="w-3.5 h-3.5 text-white fill-white" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onPlayTrack(track)}
+                    className="min-w-0 flex-1 text-left cursor-pointer"
+                  >
+                    <p className="text-sm font-medium text-white truncate">{track.title}</p>
+                    <p className="text-xs text-neutral-400 truncate">
+                      {track.artist_name || 'Artist'}
+                      {track.album_title ? ` • ${track.album_title}` : ''}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleLike(track)}
+                    className="p-1.5 text-neutral-400 hover:text-white cursor-pointer"
+                  >
+                    <Heart
+                      className={`w-4 h-4 ${
+                        track.is_liked ? 'fill-[var(--accent-color)] text-[var(--accent-color)]' : ''
+                      }`}
+                    />
+                  </button>
+                  <span className="text-xs text-neutral-400 tabular-nums w-10 text-right">
+                    {formatDuration(track.duration_sec)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => onOpenContextMenu(track, e.clientX, e.clientY)}
+                    className="p-1 text-neutral-400 hover:text-white cursor-pointer"
+                  >
+                    <MoreHorizontal className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </section>
+          )}
+
+          {/* Artists Shelf */}
+          {(activeTab === 'All' || activeTab === 'Artists') && results.artists.length > 0 && (
+            <section>
+              <h2 className="text-lg font-bold text-white mb-3">Artists</h2>
+              <div className="flex gap-4 overflow-x-auto dark-scrollbar pb-2">
+                {results.artists.map((ar) => (
+                  <button
+                    key={ar.id}
+                    type="button"
+                    onClick={() => onNavigate({ type: 'artist', id: ar.id })}
+                    className="w-40 shrink-0 p-3 rounded-lg bg-[#181818] hover:bg-[#242424] text-left cursor-pointer"
+                  >
+                    <div className="w-full aspect-square rounded-full bg-gradient-to-br from-fuchsia-500/80 to-purple-950 flex items-center justify-center mb-3">
+                      <Mic2 className="w-10 h-10 text-white/90" />
+                    </div>
+                    <p className="text-sm font-semibold text-white truncate">{ar.name}</p>
+                    <p className="text-xs text-neutral-400">Artist</p>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Albums Shelf */}
+          {(activeTab === 'All' || activeTab === 'Albums') && results.albums.length > 0 && (
+            <section>
+              <h2 className="text-lg font-bold text-white mb-3">Albums</h2>
+              <div className="flex gap-4 overflow-x-auto dark-scrollbar pb-2">
+                {results.albums.map((al) => (
+                  <button
+                    key={al.id}
+                    type="button"
+                    onClick={() => onNavigate({ type: 'album', id: al.id })}
+                    className="w-40 shrink-0 p-3 rounded-lg bg-[#181818] hover:bg-[#242424] text-left cursor-pointer"
+                  >
+                    <div className="w-full aspect-square rounded-md bg-gradient-to-br from-indigo-500/80 to-slate-900 flex items-center justify-center mb-3">
+                      <Disc3 className="w-10 h-10 text-white/90" />
+                    </div>
+                    <p className="text-sm font-semibold text-white truncate">{al.title}</p>
+                    <p className="text-xs text-neutral-400 truncate">
+                      {al.artist_name || 'Album'}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Playlists Shelf */}
+          {(activeTab === 'All' || activeTab === 'Playlists') && results.playlists.length > 0 && (
+            <section>
+              <h2 className="text-lg font-bold text-white mb-3">Playlists</h2>
+              <div className="flex gap-4 overflow-x-auto dark-scrollbar pb-2">
+                {results.playlists.map((pl) => (
+                  <button
+                    key={pl.id}
+                    type="button"
+                    onClick={() => onNavigate({ type: 'playlist', id: pl.id })}
+                    className="w-40 shrink-0 p-3 rounded-lg bg-[#181818] hover:bg-[#242424] text-left cursor-pointer"
+                  >
+                    <div className="w-full aspect-square rounded-md bg-gradient-to-br from-emerald-500/80 to-teal-900 flex items-center justify-center mb-3">
+                      <ListMusic className="w-10 h-10 text-white/90" />
+                    </div>
+                    <p className="text-sm font-semibold text-white truncate">{pl.title}</p>
+                    <p className="text-xs text-neutral-400 truncate">
+                      {pl.owner_name || 'Playlist'}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+    </main>
+  );
+}

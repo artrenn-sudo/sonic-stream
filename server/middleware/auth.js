@@ -33,8 +33,24 @@ function requireAuth(req, res, next) {
   }
 }
 
+function optionalAuth(req, _res, next) {
+  const header = req.headers.authorization || '';
+  if (header.startsWith('Bearer ')) {
+    const token = header.slice(7).trim();
+    try {
+      const payload = jwt.verify(token, JWT_SECRET);
+      req.userId = payload.id;
+      req.username = payload.username;
+    } catch {
+      req.userId = null;
+    }
+  }
+  return next();
+}
+
 module.exports = {
   signToken,
   sanitizeUser,
   requireAuth,
+  optionalAuth,
 };

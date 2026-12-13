@@ -49,6 +49,14 @@ export interface Track {
   created_at?: string;
   artist_name?: string;
   album_title?: string;
+  is_liked?: boolean;
+}
+
+export interface SearchResponse {
+  tracks: Track[];
+  artists: Artist[];
+  albums: Album[];
+  playlists: Playlist[];
 }
 
 export interface HomeResponse {
@@ -83,10 +91,12 @@ export interface FeaturedTrack {
   lyricsPreview: string[];
   durationSec: number;
   fileUrl?: string;
+  isLiked?: boolean;
 }
 
 export type RouteView =
   | { type: 'home' }
+  | { type: 'search'; query: string }
   | { type: 'playlist'; id: number }
   | { type: 'artist'; id: number }
   | { type: 'album'; id: number }

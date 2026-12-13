@@ -7,6 +7,16 @@ const bcrypt = require('bcryptjs');
 const args = process.argv.slice(2);
 const isPackaged = args.includes('--packaged');
 
+function parseNumericArg(prefix, fallback) {
+  const match = args.find((a) => a.startsWith(prefix));
+  if (!match) return fallback;
+  const val = Number(match.slice(prefix.length));
+  return Number.isFinite(val) && val > 0 ? Math.floor(val) : fallback;
+}
+
+const batchLimit = parseNumericArg('--batch=', 50);
+const delayMs = parseNumericArg('--delay=', 3200);
+
 if (isPackaged) {
   const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
   process.env.SONIC_DATA_DIR = path.join(appData, 'SonicStream');
@@ -17,41 +27,19 @@ const { UPLOADS_ROOT, initDb, get, all, run, closeDb } = require('./db');
 const AUDIO_DIR = path.join(UPLOADS_ROOT, 'audio');
 const COVERS_DIR = path.join(UPLOADS_ROOT, 'covers');
 const AVATARS_DIR = path.join(UPLOADS_ROOT, 'avatars');
-
-const ROSTER = [
-  // K-Pop
-  'Red Velvet', 'aespa', 'IVE', 'NewJeans', 'IRENE', 'BLACKPINK', 'BTS', 'TWICE',
-  'SEVENTEEN', 'Stray Kids', 'LE SSERAFIM', 'IU', 'TAEYEON', 'EXO', 'BIGBANG',
-  '(G)I-DLE', 'ITZY', 'NMIXX', 'KISS OF LIFE', 'ILLIT',
-  // US-UK Pop / R&B / Hip-Hop / Rock / EDM
-  'The Weeknd', 'Taylor Swift', 'Ariana Grande', 'Billie Eilish', 'Dua Lipa',
-  'SZA', 'Frank Ocean', 'Drake', 'Kendrick Lamar', 'Travis Scott', 'Post Malone',
-  'Bruno Mars', 'Ed Sheeran', 'Justin Bieber', 'Rihanna', 'Beyonce', 'Lady Gaga',
-  'Adele', 'Lana Del Rey', 'Sabrina Carpenter', 'Olivia Rodrigo', 'Charlie Puth',
-  'Shawn Mendes', 'Maroon 5', 'Coldplay', 'Imagine Dragons', 'OneRepublic',
-  'Arctic Monkeys', 'The Neighbourhood', 'Tame Impala', 'Daft Punk', 'Calvin Harris',
-  'Avicii', 'Alan Walker', 'Martin Garrix', 'Kygo', 'Zedd', 'The Chainsmokers',
-  'Marshmello', 'Porter Robinson', 'Fred again..', 'Joji', 'Keshi', 'NIKI',
-  'Rich Brian', 'Laufey', 'Clairo', 'Beabadoobee', 'Cigarettes After Sex',
-  'Radiohead', 'Queen', 'Linkin Park', 'Nirvana', 'Eminem', 'Kanye West',
-  'Metro Boomin', 'Future', 'Playboi Carti', 'Tyler, The Creator', 'Doja Cat',
-  'Megan Thee Stallion', 'Nicki Minaj', 'Cardi B', 'Bad Bunny', 'Rosalía',
-  'Shakira', 'Karol G', 'Peso Pluma', 'J Balvin', 'Harry Styles', 'ZAYN',
-  'Niall Horan', 'Troye Sivan', 'Conan Gray', 'Gracie Abrams', 'Chappell Roan',
-  'Benson Boone', 'Teddy Swims', 'Hozier', 'Noah Kahan', 'Sam Smith', 'Sia',
-  'Katy Perry', 'Miley Cyrus', 'Selena Gomez', 'Camila Cabello', 'Halsey',
-  'Khalid', 'Daniel Caesar', 'Giveon', 'Brent Faiyaz', 'Summer Walker',
-  'Kehlani', 'Bryson Tiller', 'Chris Brown', 'Usher', 'Alicia Keys', 'John Mayer',
-  // V-Pop
-  'Son Tung M-TP', 'Den Vau', 'Hoang Thuy Linh', 'Vu.', 'Wren Evans',
-  'tlinh', 'MCK', 'HIEUTHUHAI', 'Grey D', 'My Tam',
-];
+const ROSTER_PATH = path.join(__dirname, 'artists-roster.json');
 
 const KPOP_SET = new Set([
   'Red Velvet', 'aespa', 'IVE', 'NewJeans', 'IRENE', 'BLACKPINK', 'BTS', 'TWICE',
   'SEVENTEEN', 'Stray Kids', 'LE SSERAFIM', 'IU', 'TAEYEON', 'EXO', 'BIGBANG',
-  '(G)I-DLE', 'ITZY', 'NMIXX', 'KISS OF LIFE', 'ILLIT',
+  '(G)I-DLE', 'ITZY', 'NMIXX', 'KISS OF LIFE', 'ILLIT', 'NCT 127', 'NCT DREAM',
+  'ENHYPEN', 'TOMORROW X TOGETHER', 'ATEEZ', 'SHINee', 'MAMAMOO', 'STAYC',
+  'BABYMONSTER', 'RIIZE', 'BOYNEXTDOOR', 'ZEROBASEONE',
 ]);
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function sanitizeFilename(name) {
   return (
@@ -117,6 +105,34 @@ async function downloadFile(url, destPath) {
   }
   const buf = Buffer.from(await res.arrayBuffer());
   fs.writeFileSync(destPath, buf);
+}
+
+async function fetchItunesWithRetry(artistName) {
+  const searchUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(
+    artistName
+  )}&entity=song&limit=2`;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(searchUrl, { signal: AbortSignal.timeout(8000) });
+      if (response.status === 403 || response.status === 429) {
+        if (attempt === 0) {
+          console.warn(
+            `Rate limited (HTTP ${response.status}) on "${artistName}", waiting 15000ms before retry...`
+          );
+          await sleep(15000);
+          continue;
+        }
+        return [];
+      }
+      if (!response.ok) return [];
+      const data = await response.json();
+      return Array.isArray(data?.results) ? data.results : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
 }
 
 async function cleanFakePlaceholders() {
@@ -191,20 +207,10 @@ async function upsertCuratedPlaylist(userId, title, description, tracks) {
   }
 }
 
-async function processArtist(artistName, seededArtists, seededAlbums, seededTracks) {
-  const searchUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(
-    artistName
-  )}&entity=song&limit=2`;
-
-  let results = [];
-  try {
-    const response = await fetch(searchUrl, { signal: AbortSignal.timeout(8000) });
-    if (!response.ok) return;
-    const data = await response.json();
-    results = Array.isArray(data?.results) ? data.results : [];
-  } catch {
-    return;
-  }
+async function seedSingleArtist(artistName) {
+  const results = await fetchItunesWithRetry(artistName);
+  let addedArtists = 0;
+  let addedTracks = 0;
 
   for (const item of results) {
     if (!item.previewUrl || !item.trackName) continue;
@@ -250,10 +256,10 @@ async function processArtist(artistName, seededArtists, seededAlbums, seededTrac
         [artistName, coverUrl, bio]
       );
       artistRow = { id: res.lastID, avatar_url: coverUrl };
+      addedArtists = 1;
     } else if (coverUrl && !artistRow.avatar_url) {
       await run('UPDATE artists SET avatar_url = ? WHERE id = ?', [coverUrl, artistRow.id]);
     }
-    seededArtists.add(artistRow.id);
 
     let albumRow = await get(
       'SELECT id, cover_url FROM albums WHERE title = ? COLLATE NOCASE AND artist_id = ?',
@@ -268,18 +274,12 @@ async function processArtist(artistName, seededArtists, seededAlbums, seededTrac
     } else if (coverUrl && !albumRow.cover_url) {
       await run('UPDATE albums SET cover_url = ? WHERE id = ?', [coverUrl, albumRow.id]);
     }
-    seededAlbums.add(albumRow.id);
 
     const existingTrack = await get(
-      'SELECT id, title, artist_id, cover_url FROM tracks WHERE title = ? COLLATE NOCASE AND artist_id = ?',
+      'SELECT id FROM tracks WHERE title = ? COLLATE NOCASE AND artist_id = ?',
       [trackTitle, artistRow.id]
     );
     if (existingTrack) {
-      seededTracks.push({
-        ...existingTrack,
-        artist_name: artistName,
-        genre,
-      });
       continue;
     }
 
@@ -294,22 +294,16 @@ async function processArtist(artistName, seededArtists, seededAlbums, seededTrac
     }
 
     const fileUrl = `/uploads/audio/${audioName}`;
-    const insertRes = await run(
+    await run(
       `INSERT INTO tracks
         (title, artist_id, album_id, file_url, cover_url, canvas_gif_url, duration_sec, genre, lyrics)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [trackTitle, artistRow.id, albumRow.id, fileUrl, coverUrl, '', durationSec, genre, '']
     );
-
-    seededTracks.push({
-      id: insertRes.lastID,
-      title: trackTitle,
-      artist_id: artistRow.id,
-      cover_url: coverUrl,
-      artist_name: artistName,
-      genre,
-    });
+    addedTracks++;
   }
+
+  return { addedArtists, addedTracks };
 }
 
 async function seedCatalog() {
@@ -317,24 +311,29 @@ async function seedCatalog() {
   fs.mkdirSync(COVERS_DIR, { recursive: true });
   fs.mkdirSync(AVATARS_DIR, { recursive: true });
 
+  const roster = JSON.parse(fs.readFileSync(ROSTER_PATH, 'utf8'));
+
   await initDb();
   await cleanFakePlaceholders();
   const demoUserId = await ensureDemoUser();
 
-  const seededArtists = new Set();
-  const seededAlbums = new Set();
-  const seededTracks = [];
+  const existingRows = await all('SELECT name FROM artists');
+  const existingSet = new Set(existingRows.map((r) => String(r.name).toLowerCase()));
+  const unseededRoster = roster.filter((name) => !existingSet.has(name.toLowerCase()));
+  const batchTargets = unseededRoster.slice(0, batchLimit);
 
-  const BATCH_SIZE = 5;
-  for (let i = 0; i < ROSTER.length; i += BATCH_SIZE) {
-    const batch = ROSTER.slice(i, i + BATCH_SIZE);
-    await Promise.all(
-      batch.map((artistName) =>
-        processArtist(artistName, seededArtists, seededAlbums, seededTracks)
-      )
-    );
-    if (i + BATCH_SIZE < ROSTER.length) {
-      await new Promise((r) => setTimeout(r, 200));
+  let batchArtistsAdded = 0;
+  let batchTracksAdded = 0;
+
+  for (let i = 0; i < batchTargets.length; i++) {
+    const artistName = batchTargets[i];
+    const { addedArtists, addedTracks } = await seedSingleArtist(artistName);
+    batchArtistsAdded += addedArtists;
+    batchTracksAdded += addedTracks;
+    console.log(`[${i + 1}/${batchTargets.length}] Seeded: ${artistName} (+${addedTracks} tracks)`);
+
+    if (i + 1 < batchTargets.length) {
+      await sleep(delayMs);
     }
   }
 
@@ -385,8 +384,12 @@ async function seedCatalog() {
     lateNightRnbTracks.length > 0 ? lateNightRnbTracks : dailyMixTracks
   );
 
+  const totalArtistsRow = await get('SELECT COUNT(*) AS count FROM artists');
+  const totalTracksRow = await get('SELECT COUNT(*) AS count FROM tracks');
+  const remaining = Math.max(0, unseededRoster.length - batchTargets.length);
+
   console.log(
-    `Seeded ${seededArtists.size} artists, ${seededAlbums.size} albums, ${seededTracks.length} tracks, 4 playlists`
+    `Batch complete: +${batchArtistsAdded} artists, +${batchTracksAdded} tracks. Total in DB: ${totalArtistsRow.count} artists, ${totalTracksRow.count} tracks. Remaining in roster: ${remaining}.`
   );
 }
 

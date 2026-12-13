@@ -31,13 +31,14 @@ function createApp() {
            LEFT JOIN users u ON u.id = p.user_id
            ORDER BY p.created_at DESC`
         ),
-        all('SELECT id, name, avatar_url, bio FROM artists ORDER BY id ASC'),
+        all('SELECT id, name, avatar_url, bio FROM artists ORDER BY id ASC LIMIT 24'),
         all(
           `SELECT a.id, a.title, a.artist_id, a.cover_url, a.release_year,
                   ar.name AS artist_name
            FROM albums a
            LEFT JOIN artists ar ON ar.id = a.artist_id
-           ORDER BY a.release_year DESC, a.id ASC`
+           ORDER BY a.release_year DESC, a.id ASC
+           LIMIT 24`
         ),
       ]);
 

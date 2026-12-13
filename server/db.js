@@ -98,10 +98,33 @@ async function initDb() {
       genre TEXT DEFAULT '',
       lyrics TEXT DEFAULT '',
       play_count INTEGER DEFAULT 0,
+      is_preview INTEGER DEFAULT 0,
+      youtube_id TEXT DEFAULT '',
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (artist_id) REFERENCES artists(id) ON DELETE CASCADE,
       FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE SET NULL
     )
+  `);
+
+  const trackCols = await all('PRAGMA table_info(tracks)');
+  const colNames = new Set(trackCols.map((c) => c.name));
+  if (!colNames.has('is_preview')) {
+    await run('ALTER TABLE tracks ADD COLUMN is_preview INTEGER DEFAULT 0');
+  }
+  if (!colNames.has('youtube_id')) {
+    await run("ALTER TABLE tracks ADD COLUMN youtube_id TEXT DEFAULT ''");
+  }
+
+  await run(`
+    UPDATE tracks
+    SET is_preview = 1
+    WHERE is_preview = 0
+      AND file_url NOT LIKE '%/uploads/audio/full_%'
+      AND file_url NOT LIKE '%/uploads/audio/yt_%'
+      AND (
+        file_url LIKE '%/uploads/audio/itunes_%'
+        OR (duration_sec > 0 AND duration_sec <= 35)
+      )
   `);
 
   await run(`

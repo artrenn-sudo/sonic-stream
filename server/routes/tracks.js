@@ -1,11 +1,15 @@
+const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { promisify } = require('util');
 const express = require('express');
 const multer = require('multer');
 const { UPLOADS_ROOT, all, get, run } = require('../db');
 const { optionalAuth, requireAuth } = require('../middleware/auth');
 
+const execFileAsync = promisify(execFile);
 const router = express.Router();
+const inFlightUpgrades = new Map();
 
 const AUDIO_DIR = path.join(UPLOADS_ROOT, 'audio');
 const COVERS_DIR = path.join(UPLOADS_ROOT, 'covers');
@@ -324,6 +328,152 @@ router.get('/tracks/:id/lyrics', async (req, res) => {
   } catch (err) {
     console.error('Fetch lyrics error:', err);
     return res.status(500).json({ error: 'Failed to fetch lyrics' });
+  }
+});
+
+async function performTrackUpgrade(track) {
+  fs.mkdirSync(AUDIO_DIR, { recursive: true });
+
+  const cleanArtist = cleanLyricsQuery(track.artist_name || '');
+  const cleanTitle = cleanLyricsQuery(track.title || '');
+  const query = `${cleanArtist} ${cleanTitle} audio`.trim();
+
+  const { stdout } = await execFileAsync(
+    'yt-dlp',
+    ['--flat-playlist', '--dump-json', '--no-warnings', `ytsearch3:${query}`],
+    { timeout: 25000, maxBuffer: 10 * 1024 * 1024 }
+  );
+
+  let chosen = null;
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const entry = JSON.parse(trimmed);
+      const vid = typeof entry.id === 'string' ? entry.id.trim() : '';
+      const dur = Number(entry.duration);
+      if (vid && /^[a-zA-Z0-9_-]{4,32}$/.test(vid) && dur >= 30 && dur <= 600) {
+        chosen = { videoId: vid, durationSec: Math.round(dur) };
+        break;
+      }
+    } catch {
+      // Skip malformed NDJSON lines.
+    }
+  }
+
+  if (!chosen) {
+    throw new Error('No suitable full-length audio match found');
+  }
+
+  const outputTemplate = path.join(AUDIO_DIR, `full_${track.id}.%(ext)s`);
+  const watchUrl = `https://www.youtube.com/watch?v=${chosen.videoId}`;
+
+  await execFileAsync(
+    'yt-dlp',
+    [
+      '-x',
+      '--audio-format',
+      'mp3',
+      '--audio-quality',
+      '0',
+      '--no-playlist',
+      '--no-warnings',
+      '-o',
+      outputTemplate,
+      watchUrl,
+    ],
+    { timeout: 120000, maxBuffer: 10 * 1024 * 1024 }
+  );
+
+  const fullMp3Path = path.join(AUDIO_DIR, `full_${track.id}.mp3`);
+  if (!fs.existsSync(fullMp3Path)) {
+    throw new Error('Audio upgrade failed: MP3 file was not produced');
+  }
+
+  const newFileUrl = `/uploads/audio/full_${track.id}.mp3`;
+  const nextDuration = chosen.durationSec || track.duration_sec;
+
+  await run(
+    'UPDATE tracks SET file_url = ?, duration_sec = ?, youtube_id = ?, is_preview = 0 WHERE id = ?',
+    [newFileUrl, nextDuration, chosen.videoId, track.id]
+  );
+
+  if (track.file_url && track.file_url.includes('itunes_')) {
+    const oldRel = track.file_url.replace(/^\/+/, '').replace(/^uploads[\\/]/, '');
+    const oldDiskPath = path.join(UPLOADS_ROOT, oldRel);
+    try {
+      if (fs.existsSync(oldDiskPath)) {
+        fs.unlinkSync(oldDiskPath);
+      }
+    } catch {
+      // Ignore cleanup errors on old preview files.
+    }
+  }
+
+  const updated = await get(
+    `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
+            t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+            t.is_preview, t.youtube_id, t.created_at,
+            ar.name AS artist_name,
+            al.title AS album_title
+     FROM tracks t
+     LEFT JOIN artists ar ON ar.id = t.artist_id
+     LEFT JOIN albums al ON al.id = t.album_id
+     WHERE t.id = ?`,
+    [track.id]
+  );
+
+  return { track: { ...updated, is_liked: false }, upgraded: true };
+}
+
+router.post('/tracks/:id/upgrade-full', async (req, res) => {
+  try {
+    const track = await get(
+      `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
+              t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+              t.is_preview, t.youtube_id, t.created_at,
+              ar.name AS artist_name,
+              al.title AS album_title
+       FROM tracks t
+       LEFT JOIN artists ar ON ar.id = t.artist_id
+       LEFT JOIN albums al ON al.id = t.album_id
+       WHERE t.id = ?`,
+      [req.params.id]
+    );
+    if (!track) {
+      return res.status(404).json({ error: 'Track not found' });
+    }
+
+    const currentRel = String(track.file_url || '')
+      .replace(/^\/+/, '')
+      .replace(/^uploads[\\/]/, '');
+    const currentDiskPath = path.join(UPLOADS_ROOT, currentRel);
+
+    if (
+      track.is_preview === 0 &&
+      currentRel &&
+      fs.existsSync(currentDiskPath) &&
+      !String(track.file_url).includes('itunes_')
+    ) {
+      return res.json({ track, upgraded: false });
+    }
+
+    const lockKey = String(track.id);
+    let promise = inFlightUpgrades.get(lockKey);
+    if (!promise) {
+      promise = performTrackUpgrade(track).finally(() => {
+        inFlightUpgrades.delete(lockKey);
+      });
+      inFlightUpgrades.set(lockKey, promise);
+    }
+
+    const result = await promise;
+    return res.json(result);
+  } catch (err) {
+    console.error('Track upgrade error:', err);
+    return res.status(500).json({
+      error: err?.message || 'Failed to upgrade track to full audio',
+    });
   }
 });
 

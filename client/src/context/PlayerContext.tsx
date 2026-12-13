@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { resolveMediaUrl } from '../api/client';
+import { api, resolveMediaUrl } from '../api/client';
 import type { Track } from '../types/music';
 import { extractDominantColor } from '../utils/ambientColor';
 
@@ -78,6 +78,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
   const filtersRef = useRef<BiquadFilterNode[]>([]);
+  const upgradingIdsRef = useRef<Set<number>>(new Set());
 
   const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -184,6 +185,71 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         .play()
         .then(() => setIsPlaying(true))
         .catch(() => setIsPlaying(false));
+
+      const needsUpgrade =
+        track.is_preview === 1 ||
+        (!track.file_url.includes('full_') &&
+          !track.file_url.includes('yt_') &&
+          ((track.duration_sec > 0 && track.duration_sec <= 35) ||
+            track.file_url.includes('itunes_')));
+
+      if (needsUpgrade && !upgradingIdsRef.current.has(track.id)) {
+        upgradingIdsRef.current.add(track.id);
+        api
+          .upgradeTrackFull(track.id)
+          .then(({ track: upgradedTrack, upgraded }) => {
+            if (!upgraded || !upgradedTrack) return;
+
+            setCurrentTrack((prev) =>
+              prev && prev.id === upgradedTrack.id
+                ? { ...upgradedTrack, is_liked: prev.is_liked }
+                : prev
+            );
+            setUserQueue((prev) =>
+              prev.map((t) =>
+                t.id === upgradedTrack.id ? { ...upgradedTrack, is_liked: t.is_liked } : t
+              )
+            );
+            setContextQueue((prev) =>
+              prev.map((t) =>
+                t.id === upgradedTrack.id ? { ...upgradedTrack, is_liked: t.is_liked } : t
+              )
+            );
+
+            const activeAudio = audioRef.current;
+            if (
+              activeAudio &&
+              stateRef.current.currentTrack?.id === upgradedTrack.id
+            ) {
+              const resumeTime = activeAudio.currentTime || 0;
+              const wasPlaying = !activeAudio.paused;
+              const newSrc = resolveMediaUrl(upgradedTrack.file_url);
+
+              const handleMeta = () => {
+                activeAudio.removeEventListener('loadedmetadata', handleMeta);
+                const maxDur = Number.isFinite(activeAudio.duration)
+                  ? activeAudio.duration
+                  : resumeTime;
+                activeAudio.currentTime = Math.min(resumeTime, maxDur);
+                setDuration(upgradedTrack.duration_sec || maxDur || 0);
+                if (wasPlaying) {
+                  activeAudio.play().catch(() => {});
+                }
+              };
+
+              activeAudio.addEventListener('loadedmetadata', handleMeta);
+              activeAudio.src = newSrc;
+              activeAudio.playbackRate = stateRef.current.playbackRate;
+              activeAudio.load();
+            }
+          })
+          .catch(() => {
+            // Keep playing the 30s preview gracefully if upgrade fails.
+          })
+          .finally(() => {
+            upgradingIdsRef.current.delete(track.id);
+          });
+      }
     },
     [ensureAudioGraph]
   );

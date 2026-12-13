@@ -46,6 +46,8 @@ export interface Track {
   genre: string;
   lyrics: string;
   play_count: number;
+  is_preview?: number;
+  youtube_id?: string;
   created_at?: string;
   artist_name?: string;
   album_title?: string;

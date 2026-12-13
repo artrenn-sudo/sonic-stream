@@ -160,6 +160,11 @@ export const api = {
   getTrackLyrics: (trackId: number) =>
     request<{ lyrics: string }>(`/api/tracks/${trackId}/lyrics`),
 
+  upgradeTrackFull: (trackId: number) =>
+    request<{ track: Track; upgraded: boolean }>(`/api/tracks/${trackId}/upgrade-full`, {
+      method: 'POST',
+    }),
+
   discoverSearch: (query: string, limit = 8) =>
     request<{ results: DiscoverResult[] }>(
       `/api/discover/search?q=${encodeURIComponent(query)}&limit=${limit}`

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
   Bell,
   ChevronLeft,
@@ -21,6 +21,7 @@ import type { RouteView, SearchResponse, Track, User } from '../types/music';
 interface TopBarProps {
   user: User | null;
   searchQuery: string;
+  searchInputRef?: RefObject<HTMLInputElement | null>;
   canGoBack: boolean;
   canGoForward: boolean;
   onBack: () => void;
@@ -39,6 +40,7 @@ interface TopBarProps {
 export function TopBar({
   user,
   searchQuery,
+  searchInputRef,
   canGoBack,
   canGoForward,
   onBack,
@@ -169,6 +171,7 @@ export function TopBar({
         <div className="relative flex-1 max-w-md group" ref={searchRef}>
           <Search className="w-4 h-4 text-neutral-400 group-focus-within:text-white absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none transition-colors" />
           <input
+            ref={searchInputRef}
             type="text"
             value={searchQuery}
             onFocus={() => {

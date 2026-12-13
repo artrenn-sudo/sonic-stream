@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, getStoredToken, setStoredToken } from './api/client';
 import { AuthModal } from './components/AuthModal';
 import { CreatePlaylistModal } from './components/CreatePlaylistModal';
@@ -6,6 +6,7 @@ import { DetailView } from './components/DetailView';
 import { ExpandedPlayerOverlay } from './components/ExpandedPlayerOverlay';
 import { HomeView } from './components/HomeView';
 import { LeftSidebar } from './components/LeftSidebar';
+import { LyricsView } from './components/LyricsView';
 import { PlayerBar } from './components/PlayerBar';
 import { ProfileView } from './components/ProfileView';
 import { QueuePanel } from './components/QueuePanel';
@@ -67,11 +68,17 @@ function readRecentSearches(): string[] {
 export function App() {
   const {
     playTrack,
+    togglePlay,
+    seek,
+    currentTime,
+    toggleMute,
     playNextInQueue,
     addToQueue,
     updateTrackLiked,
     userQueue,
   } = usePlayer();
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [user, setUser] = useState<User | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -212,6 +219,56 @@ export function App() {
     [history, historyIndex]
   );
 
+  // Global keyboard shortcuts (ignored inside editable fields except Ctrl+K)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlay();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        seek(currentTime - 5);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        seek(currentTime + 5);
+      } else if (e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        toggleMute();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [togglePlay, seek, currentTime, toggleMute]);
+
+  // System tray Play/Pause IPC listener when running inside Electron
+  useEffect(() => {
+    const bridge = (
+      window as unknown as {
+        sonicElectron?: { onTogglePlay?: (cb: () => void) => () => void };
+      }
+    ).sonicElectron;
+    if (!bridge?.onTogglePlay) return;
+    return bridge.onTogglePlay(() => togglePlay());
+  }, [togglePlay]);
+
   const canGoBack = historyIndex > 0;
   const canGoForward = historyIndex < history.length - 1;
 
@@ -339,6 +396,7 @@ export function App() {
       <TopBar
         user={user}
         searchQuery={searchQuery}
+        searchInputRef={searchInputRef}
         canGoBack={canGoBack}
         canGoForward={canGoForward}
         onBack={goBack}
@@ -402,6 +460,8 @@ export function App() {
             onToggleLike={handleToggleLikeTrack}
             onOpenContextMenu={(track, x, y) => setContextMenu({ track, x, y })}
           />
+        ) : currentView.type === 'lyrics' ? (
+          <LyricsView />
         ) : currentView.type === 'profile' && user ? (
           <ProfileView user={user} onUserUpdated={setUser} />
         ) : currentView.type === 'profile' ? (
@@ -436,6 +496,7 @@ export function App() {
             <RightSidebar
               width={rightWidth}
               onClose={() => setIsRightOpen(false)}
+              onOpenLyrics={() => navigateTo({ type: 'lyrics' })}
             />
           </>
         )}
@@ -444,6 +505,7 @@ export function App() {
       <PlayerBar
         isRightOpen={isRightOpen}
         onToggleRightSidebar={() => setIsRightOpen((prev) => !prev)}
+        onOpenLyrics={() => navigateTo({ type: 'lyrics' })}
         onToggleLike={handleToggleLikeTrack}
       />
 

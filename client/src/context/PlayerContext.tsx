@@ -9,8 +9,25 @@ import {
 } from 'react';
 import { resolveMediaUrl } from '../api/client';
 import type { Track } from '../types/music';
+import { extractDominantColor } from '../utils/ambientColor';
 
 export type RepeatMode = 'off' | 'all' | 'one';
+
+export const EQ_BANDS = [
+  { freq: 60, label: '60Hz', type: 'lowshelf' as BiquadFilterType },
+  { freq: 230, label: '230Hz', type: 'peaking' as BiquadFilterType },
+  { freq: 910, label: '910Hz', type: 'peaking' as BiquadFilterType },
+  { freq: 3600, label: '3.6kHz', type: 'peaking' as BiquadFilterType },
+  { freq: 14000, label: '14kHz', type: 'highshelf' as BiquadFilterType },
+];
+
+export const EQ_PRESETS: Record<string, [number, number, number, number, number]> = {
+  Flat: [0, 0, 0, 0, 0],
+  'Bass Boost': [6, 4, 0, 1, 2],
+  Vocal: [-2, -1, 4, 5, 2],
+  Pop: [2, 3, 1, 3, 4],
+  Electronic: [5, 3, -1, 4, 5],
+};
 
 interface PlayerContextValue {
   currentTrack: Track | null;
@@ -21,6 +38,10 @@ interface PlayerContextValue {
   isMuted: boolean;
   isShuffle: boolean;
   repeatMode: RepeatMode;
+  playbackRate: number;
+  eqGains: [number, number, number, number, number];
+  eqPreset: string;
+  ambientColor: string;
   userQueue: Track[];
   contextQueue: Track[];
   contextLabel: string;
@@ -35,6 +56,9 @@ interface PlayerContextValue {
   prevTrack: () => void;
   toggleShuffle: () => void;
   cycleRepeat: () => void;
+  setPlaybackRate: (rate: number) => void;
+  setEqBand: (index: number, gainDb: number) => void;
+  applyEqPreset: (presetName: string) => void;
   playNextInQueue: (track: Track) => void;
   addToQueue: (track: Track) => void;
   reorderUserQueue: (tracks: Track[]) => void;
@@ -50,6 +74,9 @@ const PlayerContext = createContext<PlayerContextValue | null>(null);
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const filtersRef = useRef<BiquadFilterNode[]>([]);
 
   const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -59,6 +86,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [isMuted, setIsMuted] = useState(false);
   const [isShuffle, setIsShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
+  const [playbackRate, setPlaybackRateState] = useState(1.0);
+  const [eqGains, setEqGains] = useState<[number, number, number, number, number]>([
+    0, 0, 0, 0, 0,
+  ]);
+  const [eqPreset, setEqPreset] = useState('Flat');
+  const [ambientColor, setAmbientColor] = useState('#1DB954');
+
   const [userQueue, setUserQueue] = useState<Track[]>([]);
   const [contextQueue, setContextQueue] = useState<Track[]>([]);
   const [contextLabel, setContextLabel] = useState('Library');
@@ -72,6 +106,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     userQueue,
     contextQueue,
     currentTime,
+    eqGains,
+    playbackRate,
   });
   stateRef.current = {
     currentTrack,
@@ -80,24 +116,76 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     userQueue,
     contextQueue,
     currentTime,
+    eqGains,
+    playbackRate,
   };
 
-  const loadAndPlay = useCallback((track: Track) => {
+  const ensureAudioGraph = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
-    const src = resolveMediaUrl(track.file_url);
-    audio.src = src;
-    audio.load();
-    setCurrentTrack(track);
-    setCurrentTime(0);
-    setDuration(track.duration_sec || 0);
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
 
-    audio
-      .play()
-      .then(() => setIsPlaying(true))
-      .catch(() => setIsPlaying(false));
+    if (!audioCtxRef.current) {
+      audioCtxRef.current = new AudioCtx();
+    }
+    const ctx = audioCtxRef.current;
+
+    if (!sourceNodeRef.current) {
+      try {
+        const source = ctx.createMediaElementSource(audio);
+        const filters = EQ_BANDS.map((band, idx) => {
+          const filter = ctx.createBiquadFilter();
+          filter.type = band.type;
+          filter.frequency.value = band.freq;
+          filter.Q.value = 1.0;
+          filter.gain.value = stateRef.current.eqGains[idx] || 0;
+          return filter;
+        });
+
+        let prevNode: AudioNode = source;
+        for (const filter of filters) {
+          prevNode.connect(filter);
+          prevNode = filter;
+        }
+        prevNode.connect(ctx.destination);
+
+        sourceNodeRef.current = source;
+        filtersRef.current = filters;
+      } catch {
+        // Ignore if source node was already attached.
+      }
+    }
+
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
   }, []);
+
+  const loadAndPlay = useCallback(
+    (track: Track) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+
+      ensureAudioGraph();
+      const src = resolveMediaUrl(track.file_url);
+      audio.src = src;
+      audio.playbackRate = stateRef.current.playbackRate;
+      audio.load();
+      setCurrentTrack(track);
+      setCurrentTime(0);
+      setDuration(track.duration_sec || 0);
+
+      audio
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch(() => setIsPlaying(false));
+    },
+    [ensureAudioGraph]
+  );
 
   const nextTrack = useCallback(() => {
     const {
@@ -184,8 +272,29 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       audio.removeEventListener('play', onPlay);
       audio.removeEventListener('pause', onPause);
       audio.removeEventListener('ended', onEnded);
+      if (audioCtxRef.current) {
+        audioCtxRef.current.close().catch(() => {});
+      }
     };
   }, [nextTrack]);
+
+  // Dynamic ambient color extraction when track changes
+  useEffect(() => {
+    if (!currentTrack) {
+      setAmbientColor('#1DB954');
+      return;
+    }
+    let active = true;
+    const cover = currentTrack.cover_url
+      ? resolveMediaUrl(currentTrack.cover_url)
+      : undefined;
+    extractDominantColor(cover, currentTrack.title).then((color) => {
+      if (active) setAmbientColor(color);
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentTrack]);
 
   const playTrack = useCallback(
     (track: Track, contextList?: Track[], label?: string) => {
@@ -205,12 +314,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
     if (!audio || !stateRef.current.currentTrack) return;
+    ensureAudioGraph();
     if (audio.paused) {
       audio.play().catch(() => setIsPlaying(false));
     } else {
       audio.pause();
     }
-  }, []);
+  }, [ensureAudioGraph]);
 
   const seek = useCallback((seconds: number) => {
     const audio = audioRef.current;
@@ -262,8 +372,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const currentIdx = active
       ? cQueue.findIndex((t) => t.id === active.id)
       : -1;
-    const prevIdx =
-      currentIdx <= 0 ? cQueue.length - 1 : currentIdx - 1;
+    const prevIdx = currentIdx <= 0 ? cQueue.length - 1 : currentIdx - 1;
     loadAndPlay(cQueue[prevIdx]);
   }, [loadAndPlay]);
 
@@ -276,6 +385,82 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       prev === 'off' ? 'all' : prev === 'all' ? 'one' : 'off'
     );
   }, []);
+
+  const setPlaybackRate = useCallback((rate: number) => {
+    const clamped = Math.max(0.5, Math.min(2.0, rate));
+    setPlaybackRateState(clamped);
+    if (audioRef.current) {
+      audioRef.current.playbackRate = clamped;
+    }
+  }, []);
+
+  const setEqBand = useCallback(
+    (index: number, gainDb: number) => {
+      const clamped = Math.max(-12, Math.min(12, gainDb));
+      ensureAudioGraph();
+      setEqGains((prev) => {
+        const next: [number, number, number, number, number] = [...prev] as [
+          number,
+          number,
+          number,
+          number,
+          number,
+        ];
+        next[index] = clamped;
+        return next;
+      });
+      setEqPreset('Custom');
+      if (filtersRef.current[index]) {
+        filtersRef.current[index].gain.value = clamped;
+      }
+    },
+    [ensureAudioGraph]
+  );
+
+  const applyEqPreset = useCallback(
+    (presetName: string) => {
+      const gains = EQ_PRESETS[presetName];
+      if (!gains) return;
+      ensureAudioGraph();
+      setEqGains([...gains] as [number, number, number, number, number]);
+      setEqPreset(presetName);
+      gains.forEach((gain, idx) => {
+        if (filtersRef.current[idx]) {
+          filtersRef.current[idx].gain.value = gain;
+        }
+      });
+    },
+    [ensureAudioGraph]
+  );
+
+  // MediaSession API for hardware/Bluetooth media keys
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+
+    if (currentTrack) {
+      const artwork = currentTrack.cover_url
+        ? [{ src: resolveMediaUrl(currentTrack.cover_url), sizes: '512x512', type: 'image/png' }]
+        : [];
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: currentTrack.title,
+        artist: currentTrack.artist_name || 'Sonic Stream',
+        album: currentTrack.album_title || 'Single',
+        artwork,
+      });
+    } else {
+      navigator.mediaSession.metadata = null;
+    }
+
+    navigator.mediaSession.setActionHandler('play', () => togglePlay());
+    navigator.mediaSession.setActionHandler('pause', () => togglePlay());
+    navigator.mediaSession.setActionHandler('previoustrack', () => prevTrack());
+    navigator.mediaSession.setActionHandler('nexttrack', () => nextTrack());
+    navigator.mediaSession.setActionHandler('seekto', (details) => {
+      if (typeof details.seekTime === 'number') {
+        seek(details.seekTime);
+      }
+    });
+  }, [currentTrack, togglePlay, prevTrack, nextTrack, seek]);
 
   const playNextInQueue = useCallback((track: Track) => {
     setUserQueue((prev) => [track, ...prev]);
@@ -334,6 +519,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         isMuted,
         isShuffle,
         repeatMode,
+        playbackRate,
+        eqGains,
+        eqPreset,
+        ambientColor,
         userQueue,
         contextQueue,
         contextLabel,
@@ -348,6 +537,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         prevTrack,
         toggleShuffle,
         cycleRepeat,
+        setPlaybackRate,
+        setEqBand,
+        applyEqPreset,
         playNextInQueue,
         addToQueue,
         reorderUserQueue,

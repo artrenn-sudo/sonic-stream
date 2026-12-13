@@ -50,7 +50,7 @@ export function DetailView({
   onToggleLike,
   onOpenContextMenu,
 }: DetailViewProps) {
-  const { currentTrack, isPlaying } = usePlayer();
+  const { currentTrack, isPlaying, ambientColor } = usePlayer();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [playlist, setPlaylist] = useState<Playlist | null>(null);
@@ -188,7 +188,6 @@ export function DetailView({
   let badge = 'Collection';
   let title = '';
   let subtitle = '';
-  let headerGradient = 'from-emerald-800/50';
 
   if (route.type === 'playlist' && playlist) {
     badge = 'Playlist';
@@ -196,26 +195,22 @@ export function DetailView({
     subtitle = `${playlist.owner_name || 'Listener'} • ${tracks.length} song${
       tracks.length === 1 ? '' : 's'
     }`;
-    headerGradient = 'from-emerald-700/50';
   } else if (route.type === 'artist' && artist) {
     badge = 'Artist';
     title = artist.name;
     subtitle = artist.bio || 'Featured Artist';
-    headerGradient = 'from-fuchsia-700/50';
   } else if (route.type === 'album' && album) {
     badge = 'Album';
     title = album.title;
     subtitle = `${album.artist_name || 'Artist'}${
       album.release_year ? ` • ${album.release_year}` : ''
     } • ${tracks.length} song${tracks.length === 1 ? '' : 's'}`;
-    headerGradient = 'from-indigo-700/50';
   } else if (route.type === 'likes') {
     badge = 'Playlist';
     title = 'Liked Songs';
     subtitle = `${currentUser?.display_name || 'You'} • ${tracks.length} liked song${
       tracks.length === 1 ? '' : 's'
     }`;
-    headerGradient = 'from-violet-700/60';
   }
 
   return (
@@ -228,7 +223,12 @@ export function DetailView({
       ) : error ? (
         <div className="p-8 text-center text-sm text-red-300">{error}</div>
       ) : (
-        <div className={`bg-gradient-to-b ${headerGradient} via-[#121212] to-[#121212] min-h-full`}>
+        <div
+          className="min-h-full"
+          style={{
+            background: `linear-gradient(180deg, ${ambientColor}44 0%, #121212 36%, #121212 100%)`,
+          }}
+        >
           {/* Header */}
           <div className="px-6 pt-8 pb-6 flex flex-col sm:flex-row items-center sm:items-end gap-6">
             <div

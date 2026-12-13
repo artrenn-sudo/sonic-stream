@@ -5,13 +5,18 @@ import { usePlayer } from '../context/PlayerContext';
 interface RightSidebarProps {
   width: number;
   onClose: () => void;
+  onOpenLyrics: () => void;
 }
 
-export function RightSidebar({ width, onClose }: RightSidebarProps) {
-  const { currentTrack } = usePlayer();
+export function RightSidebar({ width, onClose, onOpenLyrics }: RightSidebarProps) {
+  const { currentTrack, ambientColor } = usePlayer();
   const visualUrl = currentTrack?.canvas_gif_url || currentTrack?.cover_url || '';
   const lyricsLines = currentTrack?.lyrics
-    ? currentTrack.lyrics.split('\n').filter(Boolean)
+    ? currentTrack.lyrics
+        .split(/\r?\n/)
+        .map((line) => line.replace(/^\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]\s*/, '').trim())
+        .filter(Boolean)
+        .slice(0, 6)
     : [
         'Select any track to stream',
         'high-fidelity audio and view',
@@ -59,18 +64,28 @@ export function RightSidebar({ width, onClose }: RightSidebarProps) {
           </p>
         </div>
 
-        <div className="rounded-lg bg-gradient-to-br from-emerald-900/70 to-[#1a2e22] border border-white/10 p-4">
+        <button
+          type="button"
+          onClick={onOpenLyrics}
+          style={{
+            background: `linear-gradient(135deg, ${ambientColor}44 0%, #181818 100%)`,
+          }}
+          className="w-full text-left rounded-lg border border-white/10 hover:border-white/25 p-4 transition-colors cursor-pointer"
+        >
           <div className="flex items-center justify-between mb-2.5">
-            <span className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+            <span className="text-xs font-bold uppercase tracking-wider text-white/90">
               Lyrics preview
             </span>
+            <span className="text-[11px] text-neutral-300">Expand</span>
           </div>
           <div className="space-y-1.5 text-sm font-semibold text-white/90 leading-relaxed">
             {lyricsLines.map((line, index) => (
-              <p key={index}>{line}</p>
+              <p key={index} className="truncate">
+                {line}
+              </p>
             ))}
           </div>
-        </div>
+        </button>
       </div>
     </aside>
   );

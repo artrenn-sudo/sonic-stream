@@ -101,4 +101,5 @@ export type RouteView =
   | { type: 'artist'; id: number }
   | { type: 'album'; id: number }
   | { type: 'likes' }
+  | { type: 'lyrics' }
   | { type: 'profile' };

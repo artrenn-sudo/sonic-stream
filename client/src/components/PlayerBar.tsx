@@ -14,16 +14,19 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Sliders,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { resolveMediaUrl } from '../api/client';
 import { usePlayer } from '../context/PlayerContext';
 import type { Track } from '../types/music';
+import { EqSpeedPopover } from './EqSpeedPopover';
 
 interface PlayerBarProps {
   isRightOpen: boolean;
   onToggleRightSidebar: () => void;
+  onOpenLyrics: () => void;
   onToggleLike: (track: Track) => void;
 }
 
@@ -37,6 +40,7 @@ function formatTime(seconds: number): string {
 export function PlayerBar({
   isRightOpen,
   onToggleRightSidebar,
+  onOpenLyrics,
   onToggleLike,
 }: PlayerBarProps) {
   const {
@@ -66,6 +70,7 @@ export function PlayerBar({
   const x = useMotionValue(0);
   const dragOpacity = useTransform(x, [-420, 0, 420], [0.25, 1, 0.25]);
   const [pastThreshold, setPastThreshold] = useState(false);
+  const [eqOpen, setEqOpen] = useState(false);
 
   const effectiveVolume = isMuted ? 0 : Math.round(volume * 100);
   const coverUrl = currentTrack?.cover_url || currentTrack?.canvas_gif_url || '';
@@ -244,16 +249,33 @@ export function PlayerBar({
           {/* Right: Utility & Volume Controls */}
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="flex items-center justify-end gap-2.5 w-[30%] min-w-[200px]"
+            className="flex items-center justify-end gap-2.5 w-[30%] min-w-[220px] relative"
           >
             <button
               type="button"
-              onClick={() => setExpandedOpen(true)}
-              title="Lyrics & Waveform"
+              onClick={onOpenLyrics}
+              title="Lyrics"
               className="text-neutral-400 hover:text-white transition-colors cursor-pointer"
             >
               <Mic2 className="w-4 h-4" />
             </button>
+
+            <button
+              type="button"
+              onClick={() => setEqOpen((prev) => !prev)}
+              title="Equalizer & Speed"
+              className={`transition-colors cursor-pointer ${
+                eqOpen ? 'text-[var(--accent-color)]' : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              <Sliders className="w-4 h-4" />
+            </button>
+
+            <EqSpeedPopover
+              isOpen={eqOpen}
+              onClose={() => setEqOpen(false)}
+              anchorClassName="bottom-14 right-0"
+            />
 
             <button
               type="button"

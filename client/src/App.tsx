@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
+import { api, getStoredToken, setStoredToken } from './api/client';
+import { AuthModal } from './components/AuthModal';
+import { CreatePlaylistModal } from './components/CreatePlaylistModal';
+import { DetailView } from './components/DetailView';
 import { HomeView } from './components/HomeView';
 import { LeftSidebar } from './components/LeftSidebar';
 import { PlayerBar } from './components/PlayerBar';
+import { ProfileView } from './components/ProfileView';
 import { ResizeHandle } from './components/ResizeHandle';
 import { RightSidebar } from './components/RightSidebar';
 import { TopBar } from './components/TopBar';
-import type { FeaturedTrack, HomeResponse } from './types/music';
+import type { FeaturedTrack, HomeResponse, RouteView, Track, User } from './types/music';
 
-const API_BASE = 'http://localhost:4000';
 const STORAGE_KEYS = {
   leftWidth: 'sonic_stream_left_width',
   rightWidth: 'sonic_stream_right_width',
@@ -42,6 +46,10 @@ function readStoredBoolean(key: string, fallback: boolean): boolean {
 }
 
 export function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [createPlaylistOpen, setCreatePlaylistOpen] = useState(false);
+
   const [homeData, setHomeData] = useState<HomeResponse>({
     playlists: [],
     artists: [],
@@ -50,6 +58,10 @@ export function App() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+
+  const [history, setHistory] = useState<RouteView[]>([{ type: 'home' }]);
+  const [historyIndex, setHistoryIndex] = useState(0);
+  const currentView = history[historyIndex];
 
   const [leftWidth, setLeftWidth] = useState(() =>
     readStoredNumber(STORAGE_KEYS.leftWidth, 280, LEFT_MIN, LEFT_MAX)
@@ -83,17 +95,11 @@ export function App() {
   const [volume, setVolume] = useState(80);
   const [progressSec, setProgressSec] = useState(0);
 
-  useEffect(() => {
-    let active = true;
-    fetch(`${API_BASE}/api/home`)
-      .then((res) => {
-        if (!res.ok) {
-          throw new Error(`Server responded with ${res.status}`);
-        }
-        return res.json() as Promise<HomeResponse>;
-      })
+  const loadHome = useCallback(() => {
+    setIsLoading(true);
+    api
+      .getHome()
       .then((data) => {
-        if (!active) return;
         setHomeData({
           playlists: data.playlists ?? [],
           artists: data.artists ?? [],
@@ -102,18 +108,38 @@ export function App() {
         setError(null);
       })
       .catch((err: unknown) => {
-        if (!active) return;
         const message = err instanceof Error ? err.message : 'Network error';
         setError(message);
       })
       .finally(() => {
-        if (active) setIsLoading(false);
+        setIsLoading(false);
       });
-
-    return () => {
-      active = false;
-    };
   }, []);
+
+  useEffect(() => {
+    loadHome();
+  }, [loadHome]);
+
+  useEffect(() => {
+    const token = getStoredToken();
+    if (!token) return;
+    api
+      .getMe()
+      .then(({ user: me }) => {
+        setUser(me);
+        if (me.accent_color) {
+          document.documentElement.style.setProperty('--accent-color', me.accent_color);
+        }
+      })
+      .catch(() => {
+        setStoredToken(null);
+      });
+  }, []);
+
+  useEffect(() => {
+    const color = user?.accent_color || '#1DB954';
+    document.documentElement.style.setProperty('--accent-color', color);
+  }, [user]);
 
   useEffect(() => {
     try {
@@ -139,6 +165,38 @@ export function App() {
     }
   }, [isRightOpen]);
 
+  const navigateTo = useCallback(
+    (next: RouteView) => {
+      setHistory((prev) => {
+        const sliced = prev.slice(0, historyIndex + 1);
+        const current = sliced[sliced.length - 1];
+        if (JSON.stringify(current) === JSON.stringify(next)) {
+          return sliced;
+        }
+        return [...sliced, next];
+      });
+      setHistoryIndex((prev) => {
+        const current = history[prev];
+        if (JSON.stringify(current) === JSON.stringify(next)) {
+          return prev;
+        }
+        return prev + 1;
+      });
+    },
+    [history, historyIndex]
+  );
+
+  const canGoBack = historyIndex > 0;
+  const canGoForward = historyIndex < history.length - 1;
+
+  const goBack = useCallback(() => {
+    setHistoryIndex((prev) => Math.max(0, prev - 1));
+  }, []);
+
+  const goForward = useCallback(() => {
+    setHistoryIndex((prev) => Math.min(history.length - 1, prev + 1));
+  }, [history.length]);
+
   const handleLeftDrag = useCallback((deltaX: number) => {
     setLeftWidth((prev) => Math.max(LEFT_MIN, Math.min(LEFT_MAX, prev + deltaX)));
   }, []);
@@ -151,36 +209,67 @@ export function App() {
     setLeftWidth((prev) => (prev < 130 ? 280 : 72));
   }, []);
 
-  const handleSelectFeatured = useCallback(
-    (title: string, subtitle: string, accentGradient: string) => {
-      setFeaturedTrack({
-        title,
-        artist: subtitle,
-        subtitle,
-        accentGradient,
-        lyricsPreview: [
-          `${title} — ${subtitle}`,
-          'Analog arpeggios echoing',
-          'across late-night frequencies,',
-          'crafted for deep focus.',
-        ],
-        durationSec: 185,
-      });
-      setProgressSec(0);
-    },
-    []
-  );
+  const handleCreatePlaylistClick = useCallback(() => {
+    if (!user) {
+      setAuthModalOpen(true);
+      return;
+    }
+    setCreatePlaylistOpen(true);
+  }, [user]);
+
+  const handlePlayTrack = useCallback((track: Track) => {
+    const lyricsLines = track.lyrics
+      ? track.lyrics.split('\n').filter(Boolean)
+      : ['Instrumental frequency', 'streaming in high fidelity.'];
+    setFeaturedTrack({
+      id: track.id,
+      title: track.title,
+      artist: track.artist_name || 'Artist',
+      subtitle: track.album_title || 'Single',
+      accentGradient: 'from-emerald-500/80 to-teal-950',
+      lyricsPreview: lyricsLines,
+      durationSec: track.duration_sec || 5,
+      fileUrl: track.file_url,
+    });
+    setProgressSec(0);
+    setIsPlaying(true);
+  }, []);
+
+  const handleLogout = useCallback(() => {
+    setStoredToken(null);
+    setUser(null);
+    document.documentElement.style.setProperty('--accent-color', '#1DB954');
+    if (currentView.type === 'profile') {
+      navigateTo({ type: 'home' });
+    }
+  }, [currentView.type, navigateTo]);
 
   return (
     <div className="h-screen w-screen bg-black text-white flex flex-col overflow-hidden">
       <TopBar
+        user={user}
         searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        onHomeClick={() => setSearchQuery('')}
+        canGoBack={canGoBack}
+        canGoForward={canGoForward}
+        onBack={goBack}
+        onForward={goForward}
+        onSearchChange={(val) => {
+          setSearchQuery(val);
+          if (currentView.type !== 'home') {
+            navigateTo({ type: 'home' });
+          }
+        }}
+        onHomeClick={() => {
+          setSearchQuery('');
+          navigateTo({ type: 'home' });
+        }}
         onUploadClick={() => setIsRightOpen(true)}
+        onOpenProfile={() => navigateTo({ type: 'profile' })}
+        onOpenAuth={() => setAuthModalOpen(true)}
+        onLogout={handleLogout}
       />
 
-      {/* 3-Column Floating Layout with 8px (w-2) resizable splitters */}
+      {/* 3-Column Floating Layout */}
       <div className="flex-1 min-h-0 px-2 flex items-stretch overflow-hidden">
         <LeftSidebar
           width={leftWidth}
@@ -188,21 +277,44 @@ export function App() {
           artists={homeData.artists}
           albums={homeData.albums}
           onToggleCollapse={handleToggleLeftCollapse}
-          onCreatePlaylist={() => setSearchQuery('')}
-          onSelectItem={handleSelectFeatured}
+          onCreatePlaylist={handleCreatePlaylistClick}
+          onNavigate={navigateTo}
         />
 
         <ResizeHandle onDragDelta={handleLeftDrag} />
 
-        <HomeView
-          playlists={homeData.playlists}
-          artists={homeData.artists}
-          albums={homeData.albums}
-          isLoading={isLoading}
-          error={error}
-          searchQuery={searchQuery}
-          onSelectCard={handleSelectFeatured}
-        />
+        {currentView.type === 'home' ? (
+          <HomeView
+            playlists={homeData.playlists}
+            artists={homeData.artists}
+            albums={homeData.albums}
+            isLoading={isLoading}
+            error={error}
+            searchQuery={searchQuery}
+            onNavigate={navigateTo}
+          />
+        ) : currentView.type === 'profile' && user ? (
+          <ProfileView user={user} onUserUpdated={setUser} />
+        ) : currentView.type === 'profile' ? (
+          <HomeView
+            playlists={homeData.playlists}
+            artists={homeData.artists}
+            albums={homeData.albums}
+            isLoading={isLoading}
+            error={error}
+            searchQuery={searchQuery}
+            onNavigate={navigateTo}
+          />
+        ) : (
+          <DetailView
+            route={currentView}
+            currentUser={user}
+            onPlayTrack={handlePlayTrack}
+            onNavigate={navigateTo}
+            onLibraryChanged={loadHome}
+            onRequireAuth={() => setAuthModalOpen(true)}
+          />
+        )}
 
         {isRightOpen && (
           <>
@@ -237,6 +349,21 @@ export function App() {
           if (val > 0 && isMuted) setIsMuted(false);
         }}
         onSeekChange={setProgressSec}
+      />
+
+      <AuthModal
+        isOpen={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onSuccess={(loggedInUser) => setUser(loggedInUser)}
+      />
+
+      <CreatePlaylistModal
+        isOpen={createPlaylistOpen}
+        onClose={() => setCreatePlaylistOpen(false)}
+        onCreated={(playlist) => {
+          loadHome();
+          navigateTo({ type: 'playlist', id: playlist.id });
+        }}
       />
     </div>
   );

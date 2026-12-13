@@ -1,34 +1,93 @@
-import { Bell, ChevronLeft, ChevronRight, Home, Plus, Search, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Bell,
+  ChevronLeft,
+  ChevronRight,
+  Home,
+  LogIn,
+  LogOut,
+  Plus,
+  Search,
+  User as UserIcon,
+  X,
+} from 'lucide-react';
+import { resolveMediaUrl } from '../api/client';
+import type { User } from '../types/music';
 
 interface TopBarProps {
+  user: User | null;
   searchQuery: string;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  onBack: () => void;
+  onForward: () => void;
   onSearchChange: (value: string) => void;
   onHomeClick: () => void;
   onUploadClick: () => void;
+  onOpenProfile: () => void;
+  onOpenAuth: () => void;
+  onLogout: () => void;
 }
 
 export function TopBar({
+  user,
   searchQuery,
+  canGoBack,
+  canGoForward,
+  onBack,
+  onForward,
   onSearchChange,
   onHomeClick,
   onUploadClick,
+  onOpenProfile,
+  onOpenAuth,
+  onLogout,
 }: TopBarProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handleClickOutside);
+    return () => window.removeEventListener('mousedown', handleClickOutside);
+  }, [menuOpen]);
+
+  const hasCustomAvatar =
+    Boolean(user?.avatar_url) && !user?.avatar_url.startsWith('preset:');
+  const initial = (user?.display_name || user?.username || 'G').slice(0, 1).toUpperCase();
+
   return (
-    <header className="h-14 shrink-0 px-2 flex items-center justify-between gap-4 bg-black select-none">
+    <header className="h-14 shrink-0 px-2 flex items-center justify-between gap-4 bg-black select-none relative z-30">
       {/* Left: Navigation arrows */}
       <div className="flex items-center gap-2 min-w-[120px]">
         <button
           type="button"
-          onClick={onHomeClick}
+          onClick={onBack}
+          disabled={!canGoBack}
           title="Back"
-          className="w-8 h-8 rounded-full bg-[#121212] hover:bg-[#1f1f1f] text-neutral-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+          className={`w-8 h-8 rounded-full bg-[#121212] flex items-center justify-center transition-colors ${
+            canGoBack
+              ? 'text-neutral-200 hover:bg-[#1f1f1f] hover:text-white cursor-pointer'
+              : 'text-neutral-600 cursor-not-allowed'
+          }`}
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
         <button
           type="button"
+          onClick={onForward}
+          disabled={!canGoForward}
           title="Forward"
-          className="w-8 h-8 rounded-full bg-[#121212] hover:bg-[#1f1f1f] text-neutral-500 hover:text-neutral-300 flex items-center justify-center transition-colors cursor-pointer"
+          className={`w-8 h-8 rounded-full bg-[#121212] flex items-center justify-center transition-colors ${
+            canGoForward
+              ? 'text-neutral-200 hover:bg-[#1f1f1f] hover:text-white cursor-pointer'
+              : 'text-neutral-600 cursor-not-allowed'
+          }`}
         >
           <ChevronRight className="w-5 h-5" />
         </button>
@@ -67,7 +126,7 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Right: Upload + Notifications + User Avatar */}
+      {/* Right: Upload + Notifications + User Avatar Dropdown */}
       <div className="flex items-center gap-2.5 min-w-[160px] justify-end">
         <button
           type="button"
@@ -86,13 +145,76 @@ export function TopBar({
           <Bell className="w-4 h-4" />
         </button>
 
-        <button
-          type="button"
-          title="Demo Listener"
-          className="w-8 h-8 rounded-full bg-gradient-to-br from-[#1DB954] to-emerald-700 text-black font-bold text-xs flex items-center justify-center ring-2 ring-black hover:scale-105 transition-transform cursor-pointer"
-        >
-          D
-        </button>
+        <div className="relative" ref={menuRef}>
+          <button
+            type="button"
+            onClick={() => setMenuOpen((prev) => !prev)}
+            title={user ? user.display_name : 'Account'}
+            className="w-8 h-8 rounded-full overflow-hidden text-black font-bold text-xs flex items-center justify-center ring-2 ring-black hover:scale-105 transition-transform cursor-pointer"
+            style={{ backgroundColor: 'var(--accent-color)' }}
+          >
+            {hasCustomAvatar ? (
+              <img
+                src={resolveMediaUrl(user?.avatar_url)}
+                alt={user?.display_name || 'User'}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              initial
+            )}
+          </button>
+
+          {menuOpen && (
+            <div className="absolute right-0 mt-2 w-48 rounded-lg bg-[#282828] border border-white/10 shadow-2xl py-1.5 z-50">
+              {user ? (
+                <>
+                  <div className="px-3 py-2 border-b border-white/10">
+                    <p className="text-xs font-bold text-white truncate">
+                      {user.display_name}
+                    </p>
+                    <p className="text-[11px] text-neutral-400 truncate">
+                      @{user.username}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenProfile();
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs text-neutral-200 hover:bg-white/10 flex items-center gap-2 cursor-pointer"
+                  >
+                    <UserIcon className="w-3.5 h-3.5" />
+                    <span>Profile</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onLogout();
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs text-neutral-200 hover:bg-white/10 flex items-center gap-2 cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Log out</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenAuth();
+                  }}
+                  className="w-full px-3 py-2 text-left text-xs text-neutral-200 hover:bg-white/10 flex items-center gap-2 cursor-pointer"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>Log in / Register</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );

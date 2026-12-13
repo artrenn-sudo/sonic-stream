@@ -10,7 +10,7 @@ import {
   Plus,
   Search,
 } from 'lucide-react';
-import type { Album, Artist, Playlist } from '../types/music';
+import type { Album, Artist, Playlist, RouteView } from '../types/music';
 
 type LibraryFilter = 'All' | 'Playlists' | 'Albums' | 'Artists';
 
@@ -21,7 +21,7 @@ interface LeftSidebarProps {
   albums: Album[];
   onToggleCollapse: () => void;
   onCreatePlaylist: () => void;
-  onSelectItem: (title: string, subtitle: string, accentGradient: string) => void;
+  onNavigate: (view: RouteView) => void;
 }
 
 export function LeftSidebar({
@@ -31,7 +31,7 @@ export function LeftSidebar({
   albums,
   onToggleCollapse,
   onCreatePlaylist,
-  onSelectItem,
+  onNavigate,
 }: LeftSidebarProps) {
   const isCompact = width < 130;
   const [activeFilter, setActiveFilter] = useState<LibraryFilter>('All');
@@ -42,10 +42,12 @@ export function LeftSidebar({
     const items: Array<{
       key: string;
       kind: 'Playlist' | 'Album' | 'Artist';
+      id: number;
       title: string;
       subtitle: string;
       gradient: string;
       isCircular?: boolean;
+      route: RouteView;
     }> = [];
 
     if (activeFilter === 'All' || activeFilter === 'Playlists') {
@@ -53,9 +55,11 @@ export function LeftSidebar({
         items.push({
           key: `playlist-${p.id}`,
           kind: 'Playlist',
+          id: p.id,
           title: p.title,
           subtitle: `Playlist • ${p.owner_name || 'Demo Listener'}`,
           gradient: 'from-emerald-500/80 to-teal-900',
+          route: { type: 'playlist', id: p.id },
         })
       );
     }
@@ -65,9 +69,11 @@ export function LeftSidebar({
         items.push({
           key: `album-${a.id}`,
           kind: 'Album',
+          id: a.id,
           title: a.title,
           subtitle: `Album • ${a.artist_name || 'Artist'}`,
           gradient: 'from-indigo-500/80 to-slate-900',
+          route: { type: 'album', id: a.id },
         })
       );
     }
@@ -77,10 +83,12 @@ export function LeftSidebar({
         items.push({
           key: `artist-${ar.id}`,
           kind: 'Artist',
+          id: ar.id,
           title: ar.name,
           subtitle: 'Artist',
           gradient: 'from-fuchsia-500/80 to-purple-950',
           isCircular: true,
+          route: { type: 'artist', id: ar.id },
         })
       );
     }
@@ -126,9 +134,7 @@ export function LeftSidebar({
           <button
             type="button"
             title="Liked Songs"
-            onClick={() =>
-              onSelectItem('Liked Songs', 'Your favorite tracks', 'from-violet-600 to-indigo-950')
-            }
+            onClick={() => onNavigate({ type: 'likes' })}
             className="w-11 h-11 shrink-0 rounded-md bg-gradient-to-br from-violet-600 to-indigo-400 flex items-center justify-center hover:scale-105 transition-transform cursor-pointer"
           >
             <Heart className="w-5 h-5 text-white fill-white" />
@@ -139,7 +145,7 @@ export function LeftSidebar({
               key={item.key}
               type="button"
               title={item.title}
-              onClick={() => onSelectItem(item.title, item.subtitle, item.gradient)}
+              onClick={() => onNavigate(item.route)}
               className={`w-11 h-11 shrink-0 bg-gradient-to-br ${item.gradient} flex items-center justify-center hover:scale-105 transition-transform cursor-pointer ${
                 item.isCircular ? 'rounded-full' : 'rounded-md'
               }`}
@@ -244,16 +250,14 @@ export function LeftSidebar({
       <div className="flex-1 overflow-y-auto dark-scrollbar px-2 pb-3 space-y-0.5">
         <button
           type="button"
-          onClick={() =>
-            onSelectItem('Liked Songs', 'Playlist • Your saved tracks', 'from-violet-600 to-indigo-950')
-          }
+          onClick={() => onNavigate({ type: 'likes' })}
           className="w-full p-2 rounded-md hover:bg-[#1f1f1f] flex items-center gap-3 text-left transition-colors cursor-pointer group"
         >
           <div className="w-12 h-12 shrink-0 rounded-md bg-gradient-to-br from-violet-600 to-indigo-300 flex items-center justify-center">
             <Heart className="w-5 h-5 text-white fill-white" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-white truncate group-hover:text-[#1DB954] transition-colors">
+            <p className="text-sm font-medium text-white truncate group-hover:text-[var(--accent-color)] transition-colors">
               Liked Songs
             </p>
             <p className="text-xs text-neutral-400 truncate">Playlist • Saved favorites</p>
@@ -264,7 +268,7 @@ export function LeftSidebar({
           <button
             key={item.key}
             type="button"
-            onClick={() => onSelectItem(item.title, item.subtitle, item.gradient)}
+            onClick={() => onNavigate(item.route)}
             className="w-full p-2 rounded-md hover:bg-[#1f1f1f] flex items-center gap-3 text-left transition-colors cursor-pointer group"
           >
             <div
@@ -281,7 +285,7 @@ export function LeftSidebar({
               )}
             </div>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium text-white truncate group-hover:text-[#1DB954] transition-colors">
+              <p className="text-sm font-medium text-white truncate group-hover:text-[var(--accent-color)] transition-colors">
                 {item.title}
               </p>
               <p className="text-xs text-neutral-400 truncate">{item.subtitle}</p>

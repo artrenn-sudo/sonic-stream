@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Disc3, ListMusic, Mic2, Play, Sparkles } from 'lucide-react';
-import type { Album, Artist, Playlist } from '../types/music';
+import type { Album, Artist, Playlist, RouteView } from '../types/music';
 
 interface HomeViewProps {
   playlists: Playlist[];
@@ -9,7 +9,7 @@ interface HomeViewProps {
   isLoading: boolean;
   error: string | null;
   searchQuery: string;
-  onSelectCard: (title: string, subtitle: string, gradient: string) => void;
+  onNavigate: (view: RouteView) => void;
 }
 
 const CARD_GRADIENTS = [
@@ -28,7 +28,7 @@ export function HomeView({
   isLoading,
   error,
   searchQuery,
-  onSelectCard,
+  onNavigate,
 }: HomeViewProps) {
   const [activePill, setActivePill] = useState<'All' | 'Music'>('All');
 
@@ -61,18 +61,18 @@ export function HomeView({
     const combined: Array<{
       key: string;
       title: string;
-      subtitle: string;
       gradient: string;
       kind: 'playlist' | 'album' | 'artist';
+      route: RouteView;
     }> = [];
 
     filteredPlaylists.forEach((p, idx) =>
       combined.push({
         key: `qa-pl-${p.id}`,
         title: p.title,
-        subtitle: p.description || 'Curated playlist',
         gradient: CARD_GRADIENTS[idx % CARD_GRADIENTS.length],
         kind: 'playlist',
+        route: { type: 'playlist', id: p.id },
       })
     );
 
@@ -80,9 +80,9 @@ export function HomeView({
       combined.push({
         key: `qa-al-${a.id}`,
         title: a.title,
-        subtitle: a.artist_name || 'Album',
         gradient: CARD_GRADIENTS[(idx + 1) % CARD_GRADIENTS.length],
         kind: 'album',
+        route: { type: 'album', id: a.id },
       })
     );
 
@@ -91,9 +91,9 @@ export function HomeView({
         combined.push({
           key: `qa-ar-${ar.id}`,
           title: ar.name,
-          subtitle: 'Artist',
           gradient: CARD_GRADIENTS[(idx + 2) % CARD_GRADIENTS.length],
           kind: 'artist',
+          route: { type: 'artist', id: ar.id },
         })
       );
     }
@@ -108,7 +108,6 @@ export function HomeView({
 
   return (
     <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar relative">
-      {/* Subtle top gradient fading into #121212 */}
       <div className="bg-gradient-to-b from-emerald-950/55 via-[#121212]/90 to-[#121212] px-6 pt-5 pb-10 min-h-full">
         {/* Top Filter Pills */}
         <div className="flex items-center gap-2 mb-6 select-none">
@@ -170,9 +169,7 @@ export function HomeView({
                   <button
                     key={item.key}
                     type="button"
-                    onClick={() =>
-                      onSelectCard(item.title, item.subtitle, item.gradient)
-                    }
+                    onClick={() => onNavigate(item.route)}
                     className="h-14 rounded-md bg-white/10 hover:bg-white/20 flex items-center gap-3 pr-3 overflow-hidden group transition-colors cursor-pointer text-left"
                   >
                     <div
@@ -189,7 +186,10 @@ export function HomeView({
                     <span className="text-sm font-semibold text-white truncate flex-1">
                       {item.title}
                     </span>
-                    <span className="w-8 h-8 rounded-full bg-[#1DB954] text-black flex items-center justify-center opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all shadow-lg">
+                    <span
+                      className="w-8 h-8 rounded-full text-black flex items-center justify-center opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all shadow-lg"
+                      style={{ backgroundColor: 'var(--accent-color)' }}
+                    >
                       <Play className="w-4 h-4 fill-black ml-0.5" />
                     </span>
                   </button>
@@ -213,9 +213,7 @@ export function HomeView({
                       <button
                         key={artist.id}
                         type="button"
-                        onClick={() =>
-                          onSelectCard(artist.name, artist.bio || 'Artist', gradient)
-                        }
+                        onClick={() => onNavigate({ type: 'artist', id: artist.id })}
                         className="w-40 shrink-0 p-3 rounded-lg bg-[#181818]/70 hover:bg-[#242424] transition-colors text-left group cursor-pointer"
                       >
                         <div className="relative mb-3">
@@ -224,7 +222,10 @@ export function HomeView({
                           >
                             <Mic2 className="w-10 h-10 text-white/90" />
                           </div>
-                          <span className="w-10 h-10 rounded-full bg-[#1DB954] text-black flex items-center justify-center absolute right-1 bottom-1 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl">
+                          <span
+                            className="w-10 h-10 rounded-full text-black flex items-center justify-center absolute right-1 bottom-1 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
+                            style={{ backgroundColor: 'var(--accent-color)' }}
+                          >
                             <Play className="w-4 h-4 fill-black ml-0.5" />
                           </span>
                         </div>
@@ -255,11 +256,7 @@ export function HomeView({
                         key={`shelf-pl-${playlist.id}`}
                         type="button"
                         onClick={() =>
-                          onSelectCard(
-                            playlist.title,
-                            playlist.description || 'Playlist',
-                            gradient
-                          )
+                          onNavigate({ type: 'playlist', id: playlist.id })
                         }
                         className="w-44 shrink-0 p-3 rounded-lg bg-[#181818]/70 hover:bg-[#242424] transition-colors text-left group cursor-pointer"
                       >
@@ -269,7 +266,10 @@ export function HomeView({
                           >
                             <ListMusic className="w-10 h-10 text-white/90" />
                           </div>
-                          <span className="w-10 h-10 rounded-full bg-[#1DB954] text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl">
+                          <span
+                            className="w-10 h-10 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
+                            style={{ backgroundColor: 'var(--accent-color)' }}
+                          >
                             <Play className="w-4 h-4 fill-black ml-0.5" />
                           </span>
                         </div>
@@ -290,15 +290,7 @@ export function HomeView({
                       <button
                         key={`shelf-al-${album.id}`}
                         type="button"
-                        onClick={() =>
-                          onSelectCard(
-                            album.title,
-                            `${album.artist_name || 'Artist'}${
-                              album.release_year ? ` • ${album.release_year}` : ''
-                            }`,
-                            gradient
-                          )
-                        }
+                        onClick={() => onNavigate({ type: 'album', id: album.id })}
                         className="w-44 shrink-0 p-3 rounded-lg bg-[#181818]/70 hover:bg-[#242424] transition-colors text-left group cursor-pointer"
                       >
                         <div className="relative mb-3">
@@ -307,7 +299,10 @@ export function HomeView({
                           >
                             <Disc3 className="w-10 h-10 text-white/90" />
                           </div>
-                          <span className="w-10 h-10 rounded-full bg-[#1DB954] text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl">
+                          <span
+                            className="w-10 h-10 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
+                            style={{ backgroundColor: 'var(--accent-color)' }}
+                          >
                             <Play className="w-4 h-4 fill-black ml-0.5" />
                           </span>
                         </div>

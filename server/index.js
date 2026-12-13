@@ -2,6 +2,9 @@ const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const { initDb, all } = require('./db');
+const authRoutes = require('./routes/auth');
+const profileRoutes = require('./routes/profile');
+const libraryRoutes = require('./routes/library');
 
 const PORT = process.env.PORT || 4000;
 const app = express();
@@ -39,6 +42,17 @@ app.get('/api/home', async (req, res) => {
     console.error('Error loading /api/home:', err);
     res.status(500).json({ error: 'Failed to load home data' });
   }
+});
+
+app.use('/api/auth', authRoutes);
+app.use('/api/profile', profileRoutes);
+app.use('/api', libraryRoutes);
+
+app.use((err, _req, res, _next) => {
+  if (err && err.message) {
+    return res.status(400).json({ error: err.message });
+  }
+  return res.status(500).json({ error: 'Internal server error' });
 });
 
 initDb()

@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+:root {
+  --accent-color: #1DB954;
+}
+
 html,
 body,
 #root {

@@ -1,3 +1,13 @@
+export interface User {
+  id: number;
+  username: string;
+  display_name: string;
+  avatar_url: string;
+  bio: string;
+  accent_color: string;
+  created_at?: string;
+}
+
 export interface Playlist {
   id: number;
   user_id: number;
@@ -24,17 +34,61 @@ export interface Album {
   artist_name?: string;
 }
 
+export interface Track {
+  id: number;
+  title: string;
+  artist_id: number;
+  album_id: number | null;
+  file_url: string;
+  cover_url: string;
+  canvas_gif_url: string;
+  duration_sec: number;
+  genre: string;
+  lyrics: string;
+  play_count: number;
+  created_at?: string;
+  artist_name?: string;
+  album_title?: string;
+}
+
 export interface HomeResponse {
   playlists: Playlist[];
   artists: Artist[];
   albums: Album[];
 }
 
+export interface PlaylistDetailResponse {
+  playlist: Playlist;
+  tracks: Track[];
+}
+
+export interface ArtistDetailResponse {
+  artist: Artist;
+  tracks: Track[];
+  albums: Album[];
+}
+
+export interface AlbumDetailResponse {
+  album: Album;
+  artist: Artist | null;
+  tracks: Track[];
+}
+
 export interface FeaturedTrack {
+  id?: number;
   title: string;
   artist: string;
   subtitle: string;
   accentGradient: string;
   lyricsPreview: string[];
   durationSec: number;
+  fileUrl?: string;
 }
+
+export type RouteView =
+  | { type: 'home' }
+  | { type: 'playlist'; id: number }
+  | { type: 'artist'; id: number }
+  | { type: 'album'; id: number }
+  | { type: 'likes' }
+  | { type: 'profile' };

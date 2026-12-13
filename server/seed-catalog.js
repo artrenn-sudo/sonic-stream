@@ -16,6 +16,7 @@ function parseNumericArg(prefix, fallback) {
 
 const batchLimit = parseNumericArg('--batch=', 50);
 const delayMs = parseNumericArg('--delay=', 3200);
+const tracksPerArtist = parseNumericArg('--tracks-per-artist=', 2);
 
 if (isPackaged) {
   const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
@@ -110,7 +111,7 @@ async function downloadFile(url, destPath) {
 async function fetchItunesWithRetry(artistName) {
   const searchUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(
     artistName
-  )}&entity=song&limit=2`;
+  )}&entity=song&limit=${tracksPerArtist}`;
 
   for (let attempt = 0; attempt < 2; attempt++) {
     try {

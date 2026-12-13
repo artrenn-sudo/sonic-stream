@@ -100,6 +100,8 @@ async function initDb() {
       play_count INTEGER DEFAULT 0,
       is_preview INTEGER DEFAULT 0,
       youtube_id TEXT DEFAULT '',
+      spotify_id TEXT DEFAULT '',
+      video_url TEXT DEFAULT '',
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (artist_id) REFERENCES artists(id) ON DELETE CASCADE,
       FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE SET NULL
@@ -113,6 +115,12 @@ async function initDb() {
   }
   if (!colNames.has('youtube_id')) {
     await run("ALTER TABLE tracks ADD COLUMN youtube_id TEXT DEFAULT ''");
+  }
+  if (!colNames.has('spotify_id')) {
+    await run("ALTER TABLE tracks ADD COLUMN spotify_id TEXT DEFAULT ''");
+  }
+  if (!colNames.has('video_url')) {
+    await run("ALTER TABLE tracks ADD COLUMN video_url TEXT DEFAULT ''");
   }
 
   await run(`

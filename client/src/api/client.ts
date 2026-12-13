@@ -6,6 +6,10 @@ import type {
   Playlist,
   PlaylistDetailResponse,
   SearchResponse,
+  SpotifyAlbumDetailResponse,
+  SpotifyArtistDetailResponse,
+  SpotifySearchResponse,
+  SpotifyTrackItem,
   Track,
   User,
 } from '../types/music';
@@ -163,6 +167,32 @@ export const api = {
   upgradeTrackFull: (trackId: number) =>
     request<{ track: Track; upgraded: boolean }>(`/api/tracks/${trackId}/upgrade-full`, {
       method: 'POST',
+    }),
+
+  fetchTrackVideo: (trackId: number) =>
+    request<{ video_url: string; cached: boolean }>(`/api/tracks/${trackId}/fetch-video`, {
+      method: 'POST',
+    }),
+
+  spotifySearch: (query: string, limit = 8) =>
+    request<SpotifySearchResponse>(
+      `/api/spotify/search?q=${encodeURIComponent(query)}&limit=${limit}`
+    ),
+
+  getSpotifyArtist: (spotifyId: string) =>
+    request<SpotifyArtistDetailResponse>(
+      `/api/spotify/artists/${encodeURIComponent(spotifyId)}`
+    ),
+
+  getSpotifyAlbum: (spotifyId: string) =>
+    request<SpotifyAlbumDetailResponse>(
+      `/api/spotify/albums/${encodeURIComponent(spotifyId)}`
+    ),
+
+  playSpotifyTrack: (item: SpotifyTrackItem) =>
+    request<{ track: Track; cached: boolean }>('/api/spotify/play', {
+      method: 'POST',
+      body: JSON.stringify(item),
     }),
 
   recordHistory: (trackId: number) =>

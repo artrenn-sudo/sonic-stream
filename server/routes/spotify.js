@@ -1,0 +1,282 @@
+const { execFile } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const { promisify } = require('util');
+const express = require('express');
+const { UPLOADS_ROOT, get, run } = require('../db');
+const {
+  getCredentials,
+  getSpotifyAlbumDetail,
+  getSpotifyArtistProfile,
+  searchSpotify,
+} = require('../services/spotify');
+
+const execFileAsync = promisify(execFile);
+const router = express.Router();
+
+const AUDIO_DIR = path.join(UPLOADS_ROOT, 'audio');
+const COVERS_DIR = path.join(UPLOADS_ROOT, 'covers');
+const inFlightPlays = new Map();
+
+function sanitizeSpotifyId(raw) {
+  const clean = String(raw || '').trim();
+  return /^[a-zA-Z0-9]{10,40}$/.test(clean) ? clean : '';
+}
+
+async function cacheRemoteCover(coverUrl, spotifyId) {
+  if (!coverUrl || typeof coverUrl !== 'string') return '';
+  if (!coverUrl.startsWith('http://') && !coverUrl.startsWith('https://')) {
+    return coverUrl;
+  }
+  fs.mkdirSync(COVERS_DIR, { recursive: true });
+  const destName = `sp_${spotifyId}.jpg`;
+  const destPath = path.join(COVERS_DIR, destName);
+  try {
+    if (!fs.existsSync(destPath)) {
+      const res = await fetch(coverUrl, { signal: AbortSignal.timeout(6000) });
+      if (!res.ok) return coverUrl;
+      fs.writeFileSync(destPath, Buffer.from(await res.arrayBuffer()));
+    }
+    return `/uploads/covers/${destName}`;
+  } catch {
+    return coverUrl;
+  }
+}
+
+router.get('/status', (_req, res) => {
+  const { configured } = getCredentials();
+  res.json({ configured });
+});
+
+router.get('/search', async (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (!q) {
+    return res.json({ configured: getCredentials().configured, artists: [], albums: [], tracks: [] });
+  }
+  try {
+    const data = await searchSpotify(q, Number(req.query.limit) || 8);
+    return res.json(data);
+  } catch (err) {
+    console.error('Spotify search error:', err.message);
+    return res.json({ configured: false, artists: [], albums: [], tracks: [], error: err.message });
+  }
+});
+
+router.get('/artists/:spotifyId', async (req, res) => {
+  try {
+    const data = await getSpotifyArtistProfile(req.params.spotifyId);
+    return res.json(data);
+  } catch (err) {
+    if (err.message === 'SPOTIFY_NOT_CONFIGURED') {
+      return res.status(503).json({
+        error: 'Spotify credentials are not configured in server/.env',
+      });
+    }
+    console.error('Spotify artist error:', err.message);
+    return res.status(500).json({ error: 'Failed to load Spotify artist profile' });
+  }
+});
+
+router.get('/albums/:spotifyId', async (req, res) => {
+  try {
+    const data = await getSpotifyAlbumDetail(req.params.spotifyId);
+    return res.json(data);
+  } catch (err) {
+    if (err.message === 'SPOTIFY_NOT_CONFIGURED') {
+      return res.status(503).json({
+        error: 'Spotify credentials are not configured in server/.env',
+      });
+    }
+    console.error('Spotify album error:', err.message);
+    return res.status(500).json({ error: 'Failed to load Spotify album' });
+  }
+});
+
+async function resolveOrDownloadSpotifyTrack(payload) {
+  const spotifyId = sanitizeSpotifyId(payload.spotify_id);
+  const title = String(payload.title || '').trim() || 'Untitled Track';
+  const artistName = String(payload.artist_name || '').trim() || 'Artist';
+  const albumTitle = String(payload.album_title || '').trim() || 'Single';
+  const remoteCover = String(payload.cover_url || '').trim();
+  const fallbackDuration = Math.max(0, Math.round(Number(payload.duration_sec) || 0));
+
+  const existing = await get(
+    `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
+            t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+            t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.created_at,
+            ar.name AS artist_name,
+            al.title AS album_title
+     FROM tracks t
+     LEFT JOIN artists ar ON ar.id = t.artist_id
+     LEFT JOIN albums al ON al.id = t.album_id
+     WHERE t.is_preview = 0
+       AND (
+         (? != '' AND t.spotify_id = ?)
+         OR (t.title = ? COLLATE NOCASE AND ar.name = ? COLLATE NOCASE)
+       )
+     LIMIT 1`,
+    [spotifyId, spotifyId, title, artistName]
+  );
+
+  if (existing && existing.file_url) {
+    const rel = existing.file_url.replace(/^\/+/, '').replace(/^uploads[\\/]/, '');
+    const diskPath = path.join(UPLOADS_ROOT, rel);
+    if (fs.existsSync(diskPath)) {
+      return { track: { ...existing, is_liked: false }, cached: true };
+    }
+  }
+
+  fs.mkdirSync(AUDIO_DIR, { recursive: true });
+  const fileKey = spotifyId || `${Date.now()}`;
+  const query = `${artistName} ${title} audio`.trim();
+
+  const { stdout } = await execFileAsync(
+    'yt-dlp',
+    ['--flat-playlist', '--dump-json', '--no-warnings', `ytsearch3:${query}`],
+    { timeout: 25000, maxBuffer: 10 * 1024 * 1024 }
+  );
+
+  let chosen = null;
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const entry = JSON.parse(trimmed);
+      const vid = typeof entry.id === 'string' ? entry.id.trim() : '';
+      const dur = Number(entry.duration);
+      if (vid && /^[a-zA-Z0-9_-]{4,32}$/.test(vid) && dur >= 30 && dur <= 600) {
+        chosen = { videoId: vid, durationSec: Math.round(dur) };
+        break;
+      }
+    } catch {
+      // Skip malformed NDJSON lines.
+    }
+  }
+
+  if (!chosen) {
+    throw new Error('Could not find matching audio stream via yt-dlp');
+  }
+
+  const outputTemplate = path.join(AUDIO_DIR, `sp_${fileKey}.%(ext)s`);
+  const watchUrl = `https://www.youtube.com/watch?v=${chosen.videoId}`;
+
+  await execFileAsync(
+    'yt-dlp',
+    [
+      '-x',
+      '--audio-format',
+      'mp3',
+      '--audio-quality',
+      '0',
+      '--no-playlist',
+      '--no-warnings',
+      '-o',
+      outputTemplate,
+      watchUrl,
+    ],
+    { timeout: 120000, maxBuffer: 10 * 1024 * 1024 }
+  );
+
+  const mp3Path = path.join(AUDIO_DIR, `sp_${fileKey}.mp3`);
+  if (!fs.existsSync(mp3Path)) {
+    throw new Error('Failed to produce cached MP3 file');
+  }
+
+  const fileUrl = `/uploads/audio/sp_${fileKey}.mp3`;
+  const coverUrl = await cacheRemoteCover(remoteCover, fileKey);
+  const durationSec = chosen.durationSec || fallbackDuration;
+
+  let artistRow = await get(
+    'SELECT id, avatar_url FROM artists WHERE name = ? COLLATE NOCASE',
+    [artistName]
+  );
+  if (!artistRow) {
+    const res = await run(
+      'INSERT INTO artists (name, avatar_url, bio) VALUES (?, ?, ?)',
+      [artistName, coverUrl, `${artistName} on SonicStream`]
+    );
+    artistRow = { id: res.lastID, avatar_url: coverUrl };
+  } else if (coverUrl && !artistRow.avatar_url) {
+    await run('UPDATE artists SET avatar_url = ? WHERE id = ?', [coverUrl, artistRow.id]);
+  }
+
+  let albumRow = await get(
+    'SELECT id, cover_url FROM albums WHERE title = ? COLLATE NOCASE AND artist_id = ?',
+    [albumTitle, artistRow.id]
+  );
+  if (!albumRow) {
+    const res = await run(
+      'INSERT INTO albums (title, artist_id, cover_url, release_year) VALUES (?, ?, ?, ?)',
+      [albumTitle, artistRow.id, coverUrl, new Date().getFullYear()]
+    );
+    albumRow = { id: res.lastID, cover_url: coverUrl };
+  } else if (coverUrl && !albumRow.cover_url) {
+    await run('UPDATE albums SET cover_url = ? WHERE id = ?', [coverUrl, albumRow.id]);
+  }
+
+  let trackId = existing?.id;
+  if (trackId) {
+    await run(
+      `UPDATE tracks
+       SET file_url = ?, cover_url = COALESCE(NULLIF(?, ''), cover_url),
+           duration_sec = ?, is_preview = 0, youtube_id = ?, spotify_id = ?
+       WHERE id = ?`,
+      [fileUrl, coverUrl, durationSec, chosen.videoId, spotifyId, trackId]
+    );
+  } else {
+    const insertRes = await run(
+      `INSERT INTO tracks
+        (title, artist_id, album_id, file_url, cover_url, canvas_gif_url, duration_sec, genre, lyrics, is_preview, youtube_id, spotify_id)
+       VALUES (?, ?, ?, ?, ?, '', ?, 'Spotify', '', 0, ?, ?)`,
+      [title, artistRow.id, albumRow.id, fileUrl, coverUrl, durationSec, chosen.videoId, spotifyId]
+    );
+    trackId = insertRes.lastID;
+  }
+
+  const saved = await get(
+    `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
+            t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+            t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.created_at,
+            ar.name AS artist_name,
+            al.title AS album_title
+     FROM tracks t
+     LEFT JOIN artists ar ON ar.id = t.artist_id
+     LEFT JOIN albums al ON al.id = t.album_id
+     WHERE t.id = ?`,
+    [trackId]
+  );
+
+  return { track: { ...saved, is_liked: false }, cached: false };
+}
+
+router.post('/play', async (req, res) => {
+  const lockKey =
+    sanitizeSpotifyId(req.body?.spotify_id) ||
+    `${String(req.body?.artist_name || '').toLowerCase()}::${String(
+      req.body?.title || ''
+    ).toLowerCase()}`;
+
+  if (!lockKey || lockKey === '::') {
+    return res.status(400).json({ error: 'spotify_id or title/artist_name is required' });
+  }
+
+  let promise = inFlightPlays.get(lockKey);
+  if (!promise) {
+    promise = resolveOrDownloadSpotifyTrack(req.body || {}).finally(() => {
+      inFlightPlays.delete(lockKey);
+    });
+    inFlightPlays.set(lockKey, promise);
+  }
+
+  try {
+    const result = await promise;
+    return res.json(result);
+  } catch (err) {
+    console.error('Spotify play cache error:', err);
+    return res.status(500).json({
+      error: err?.message || 'Failed to stream Spotify track',
+    });
+  }
+});
+
+module.exports = router;

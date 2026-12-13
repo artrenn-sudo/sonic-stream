@@ -14,8 +14,12 @@ const inFlightUpgrades = new Map();
 const AUDIO_DIR = path.join(UPLOADS_ROOT, 'audio');
 const COVERS_DIR = path.join(UPLOADS_ROOT, 'covers');
 const GIFS_DIR = path.join(UPLOADS_ROOT, 'gifs');
+const VIDEO_DIR = path.join(UPLOADS_ROOT, 'video');
+const inFlightVideos = new Map();
 
-[AUDIO_DIR, COVERS_DIR, GIFS_DIR].forEach((dir) => fs.mkdirSync(dir, { recursive: true }));
+[AUDIO_DIR, COVERS_DIR, GIFS_DIR, VIDEO_DIR].forEach((dir) =>
+  fs.mkdirSync(dir, { recursive: true })
+);
 
 const uploadStorage = multer.diskStorage({
   destination: (_req, file, cb) => {
@@ -473,6 +477,109 @@ router.post('/tracks/:id/upgrade-full', async (req, res) => {
     console.error('Track upgrade error:', err);
     return res.status(500).json({
       error: err?.message || 'Failed to upgrade track to full audio',
+    });
+  }
+});
+
+async function performVideoFetch(track) {
+  fs.mkdirSync(VIDEO_DIR, { recursive: true });
+
+  const cleanArtist = cleanLyricsQuery(track.artist_name || '');
+  const cleanTitle = cleanLyricsQuery(track.title || '');
+  const query = `${cleanArtist} ${cleanTitle} official mv`.trim();
+
+  const { stdout } = await execFileAsync(
+    'yt-dlp',
+    ['--flat-playlist', '--dump-json', '--no-warnings', `ytsearch3:${query}`],
+    { timeout: 25000, maxBuffer: 10 * 1024 * 1024 }
+  );
+
+  let videoId = '';
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const entry = JSON.parse(trimmed);
+      const vid = typeof entry.id === 'string' ? entry.id.trim() : '';
+      const dur = Number(entry.duration);
+      if (vid && /^[a-zA-Z0-9_-]{4,32}$/.test(vid) && dur >= 30 && dur <= 720) {
+        videoId = vid;
+        break;
+      }
+    } catch {
+      // Skip malformed NDJSON lines.
+    }
+  }
+
+  if (!videoId) {
+    throw new Error('No matching music video found');
+  }
+
+  const outputMp4 = path.join(VIDEO_DIR, `vid_${track.id}.mp4`);
+  const outputTemplate = path.join(VIDEO_DIR, `vid_${track.id}.%(ext)s`);
+  const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
+
+  await execFileAsync(
+    'yt-dlp',
+    [
+      '-f',
+      'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best',
+      '--merge-output-format',
+      'mp4',
+      '--no-playlist',
+      '--no-warnings',
+      '-o',
+      outputTemplate,
+      watchUrl,
+    ],
+    { timeout: 180000, maxBuffer: 10 * 1024 * 1024 }
+  );
+
+  if (!fs.existsSync(outputMp4)) {
+    throw new Error('Video download failed: MP4 output not found');
+  }
+
+  const videoUrl = `/uploads/video/vid_${track.id}.mp4`;
+  await run('UPDATE tracks SET video_url = ? WHERE id = ?', [videoUrl, track.id]);
+  return { video_url: videoUrl, cached: false };
+}
+
+router.post('/tracks/:id/fetch-video', async (req, res) => {
+  try {
+    const track = await get(
+      `SELECT t.id, t.title, t.video_url, ar.name AS artist_name
+       FROM tracks t
+       LEFT JOIN artists ar ON ar.id = t.artist_id
+       WHERE t.id = ?`,
+      [req.params.id]
+    );
+    if (!track) {
+      return res.status(404).json({ error: 'Track not found' });
+    }
+
+    if (track.video_url) {
+      const rel = track.video_url.replace(/^\/+/, '').replace(/^uploads[\\/]/, '');
+      const diskPath = path.join(UPLOADS_ROOT, rel);
+      if (fs.existsSync(diskPath)) {
+        return res.json({ video_url: track.video_url, cached: true });
+      }
+    }
+
+    const lockKey = String(track.id);
+    let promise = inFlightVideos.get(lockKey);
+    if (!promise) {
+      promise = performVideoFetch(track).finally(() => {
+        inFlightVideos.delete(lockKey);
+      });
+      inFlightVideos.set(lockKey, promise);
+    }
+
+    const result = await promise;
+    return res.json(result);
+  } catch (err) {
+    console.error('Fetch video error:', err);
+    return res.status(500).json({
+      error: err?.message || 'Failed to fetch music video',
     });
   }
 });

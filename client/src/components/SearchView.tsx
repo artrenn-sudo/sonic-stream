@@ -12,9 +12,16 @@ import {
   Play,
   Sparkles,
 } from 'lucide-react';
-import { api } from '../api/client';
+import { api, resolveMediaUrl } from '../api/client';
 import { usePlayer } from '../context/PlayerContext';
-import type { DiscoverResult, RouteView, SearchResponse, Track } from '../types/music';
+import type {
+  DiscoverResult,
+  RouteView,
+  SearchResponse,
+  SpotifySearchResponse,
+  SpotifyTrackItem,
+  Track,
+} from '../types/music';
 
 interface SearchViewProps {
   query: string;
@@ -71,11 +78,21 @@ export function SearchView({
   const [onlineResults, setOnlineResults] = useState<DiscoverResult[]>([]);
   const [importingVideoId, setImportingVideoId] = useState<string | null>(null);
 
+  const [spotifyLoading, setSpotifyLoading] = useState(false);
+  const [spotifyResults, setSpotifyResults] = useState<SpotifySearchResponse>({
+    configured: false,
+    artists: [],
+    albums: [],
+    tracks: [],
+  });
+  const [loadingSpotifyId, setLoadingSpotifyId] = useState<string | null>(null);
+
   const trimmed = query.trim();
 
   useEffect(() => {
     if (!trimmed) {
       setResults({ tracks: [], artists: [], albums: [], playlists: [] });
+      setSpotifyResults({ configured: false, artists: [], albums: [], tracks: [] });
       setOnlineResults([]);
       setOnlineError(null);
       return;
@@ -93,6 +110,21 @@ export function SearchView({
       })
       .finally(() => {
         if (active) setLoading(false);
+      });
+
+    setSpotifyLoading(true);
+    api
+      .spotifySearch(trimmed, 10)
+      .then((data) => {
+        if (active) setSpotifyResults(data);
+      })
+      .catch(() => {
+        if (active) {
+          setSpotifyResults({ configured: false, artists: [], albums: [], tracks: [] });
+        }
+      })
+      .finally(() => {
+        if (active) setSpotifyLoading(false);
       });
 
     setOnlineLoading(true);
@@ -116,6 +148,21 @@ export function SearchView({
       active = false;
     };
   }, [trimmed]);
+
+  const handlePlaySpotifyTrack = async (item: SpotifyTrackItem) => {
+    if (loadingSpotifyId) return;
+    setLoadingSpotifyId(item.spotify_id);
+    setOnlineError(null);
+    try {
+      const { track } = await api.playSpotifyTrack(item);
+      onPlayTrack(track, [track], `Spotify: ${trimmed}`);
+      onLibraryChanged();
+    } catch (err: unknown) {
+      setOnlineError(err instanceof Error ? err.message : 'Failed to load full Spotify track');
+    } finally {
+      setLoadingSpotifyId(null);
+    }
+  };
 
   const handleImportAndPlay = async (item: DiscoverResult) => {
     if (importingVideoId) return;
@@ -199,6 +246,10 @@ export function SearchView({
     results.artists.length > 0 ||
     results.albums.length > 0 ||
     results.playlists.length > 0 ||
+    spotifyResults.tracks.length > 0 ||
+    spotifyResults.artists.length > 0 ||
+    spotifyResults.albums.length > 0 ||
+    spotifyLoading ||
     onlineResults.length > 0 ||
     onlineLoading;
 
@@ -440,8 +491,16 @@ export function SearchView({
                     onClick={() => onNavigate({ type: 'artist', id: ar.id })}
                     className="w-40 shrink-0 p-3 rounded-lg bg-[#181818] hover:bg-[#242424] text-left cursor-pointer"
                   >
-                    <div className="w-full aspect-square rounded-full bg-gradient-to-br from-fuchsia-500/80 to-purple-950 flex items-center justify-center mb-3">
-                      <Mic2 className="w-10 h-10 text-white/90" />
+                    <div className="w-full aspect-square rounded-full overflow-hidden bg-gradient-to-br from-fuchsia-500/80 to-purple-950 flex items-center justify-center mb-3">
+                      {ar.avatar_url ? (
+                        <img
+                          src={resolveMediaUrl(ar.avatar_url)}
+                          alt={ar.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Mic2 className="w-10 h-10 text-white/90" />
+                      )}
                     </div>
                     <p className="text-sm font-semibold text-white truncate">{ar.name}</p>
                     <p className="text-xs text-neutral-400">Artist</p>
@@ -463,8 +522,16 @@ export function SearchView({
                     onClick={() => onNavigate({ type: 'album', id: al.id })}
                     className="w-40 shrink-0 p-3 rounded-lg bg-[#181818] hover:bg-[#242424] text-left cursor-pointer"
                   >
-                    <div className="w-full aspect-square rounded-md bg-gradient-to-br from-indigo-500/80 to-slate-900 flex items-center justify-center mb-3">
-                      <Disc3 className="w-10 h-10 text-white/90" />
+                    <div className="w-full aspect-square rounded-md overflow-hidden bg-gradient-to-br from-indigo-500/80 to-slate-900 flex items-center justify-center mb-3">
+                      {al.cover_url ? (
+                        <img
+                          src={resolveMediaUrl(al.cover_url)}
+                          alt={al.title}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Disc3 className="w-10 h-10 text-white/90" />
+                      )}
                     </div>
                     <p className="text-sm font-semibold text-white truncate">{al.title}</p>
                     <p className="text-xs text-neutral-400 truncate">
@@ -500,6 +567,152 @@ export function SearchView({
               </div>
             </section>
           )}
+
+          {/* Spotify Live Artists Shelf */}
+          {(activeTab === 'All' || activeTab === 'Artists') &&
+            spotifyResults.artists.length > 0 && (
+              <section>
+                <h2 className="text-lg font-bold text-white mb-3">
+                  Spotify Artists (Full Discography)
+                </h2>
+                <div className="flex gap-4 overflow-x-auto dark-scrollbar pb-2">
+                  {spotifyResults.artists.map((ar) => (
+                    <button
+                      key={ar.spotify_id}
+                      type="button"
+                      onClick={() =>
+                        onNavigate({ type: 'spotify-artist', spotifyId: ar.spotify_id })
+                      }
+                      className="w-40 shrink-0 p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.05] text-left transition-colors cursor-pointer"
+                    >
+                      <div className="w-full aspect-square rounded-full overflow-hidden bg-[#181C2A] flex items-center justify-center mb-3 shadow-lg">
+                        {ar.avatar_url ? (
+                          <img
+                            src={ar.avatar_url}
+                            alt={ar.name}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Mic2 className="w-10 h-10 text-white/90" />
+                        )}
+                      </div>
+                      <p className="text-sm font-semibold text-white truncate">{ar.name}</p>
+                      <p className="text-xs text-emerald-400">Spotify Artist</p>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+          {/* Spotify Live Albums Shelf */}
+          {(activeTab === 'All' || activeTab === 'Albums') &&
+            spotifyResults.albums.length > 0 && (
+              <section>
+                <h2 className="text-lg font-bold text-white mb-3">Spotify Albums</h2>
+                <div className="flex gap-4 overflow-x-auto dark-scrollbar pb-2">
+                  {spotifyResults.albums.map((al) => (
+                    <button
+                      key={al.spotify_id}
+                      type="button"
+                      onClick={() =>
+                        onNavigate({ type: 'spotify-album', spotifyId: al.spotify_id })
+                      }
+                      className="w-40 shrink-0 p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.05] text-left transition-colors cursor-pointer"
+                    >
+                      <div className="w-full aspect-square rounded-lg overflow-hidden bg-[#181C2A] flex items-center justify-center mb-3 shadow-lg">
+                        {al.cover_url ? (
+                          <img
+                            src={al.cover_url}
+                            alt={al.title}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Disc3 className="w-10 h-10 text-white/90" />
+                        )}
+                      </div>
+                      <p className="text-sm font-semibold text-white truncate">{al.title}</p>
+                      <p className="text-xs text-neutral-400 truncate">
+                        {al.artist_name}
+                        {al.release_year ? ` • ${al.release_year}` : ''}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+          {/* Spotify Live Tracks */}
+          {(activeTab === 'All' || activeTab === 'Tracks') &&
+            spotifyResults.tracks.length > 0 && (
+              <section>
+                <h2 className="text-lg font-bold text-white mb-3">Spotify Catalog Tracks</h2>
+                <div className="space-y-1.5">
+                  {spotifyResults.tracks.map((item) => {
+                    const isRowLoading = loadingSpotifyId === item.spotify_id;
+                    return (
+                      <div
+                        key={item.spotify_id}
+                        className="px-3 py-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.04] flex items-center gap-3 transition-colors"
+                      >
+                        <div className="w-11 h-11 rounded-lg overflow-hidden bg-[#181C2A] shrink-0 flex items-center justify-center">
+                          {item.cover_url ? (
+                            <img
+                              src={item.cover_url}
+                              alt={item.title}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Disc3 className="w-5 h-5 text-neutral-400" />
+                          )}
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-white truncate">
+                            {item.title}
+                          </p>
+                          <p className="text-xs text-neutral-400 truncate">
+                            {isRowLoading ? (
+                              <span style={{ color: 'var(--accent-color)' }}>
+                                Loading full track...
+                              </span>
+                            ) : (
+                              <>
+                                {item.artist_name}
+                                {item.album_title ? ` • ${item.album_title}` : ''}
+                              </>
+                            )}
+                          </p>
+                        </div>
+
+                        <span className="text-xs font-mono text-neutral-400 tabular-nums w-12 text-right">
+                          {formatDuration(item.duration_sec)}
+                        </span>
+
+                        <button
+                          type="button"
+                          disabled={Boolean(loadingSpotifyId)}
+                          onClick={() => handlePlaySpotifyTrack(item)}
+                          className="h-8 px-3.5 rounded-full text-xs font-bold text-black flex items-center gap-1.5 hover:opacity-90 disabled:opacity-60 transition-opacity cursor-pointer shrink-0"
+                          style={{ backgroundColor: 'var(--accent-color)' }}
+                        >
+                          {isRowLoading ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>Loading full track...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Play className="w-3.5 h-3.5 fill-black" />
+                              <span>Play</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
           {/* Online (YouTube) Results */}
           {(activeTab === 'All' || activeTab === 'Online (YouTube)') && (

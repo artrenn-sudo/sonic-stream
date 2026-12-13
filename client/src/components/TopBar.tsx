@@ -16,7 +16,14 @@ import {
   X,
 } from 'lucide-react';
 import { api, resolveMediaUrl } from '../api/client';
-import type { RouteView, SearchResponse, Track, User } from '../types/music';
+import type {
+  RouteView,
+  SearchResponse,
+  SpotifySearchResponse,
+  SpotifyTrackItem,
+  Track,
+  User,
+} from '../types/music';
 
 interface TopBarProps {
   user: User | null;
@@ -35,6 +42,7 @@ interface TopBarProps {
   onLogout: () => void;
   onNavigate: (view: RouteView) => void;
   onSelectTrack: (track: Track) => void;
+  onSelectSpotifyTrack: (item: SpotifyTrackItem) => void;
 }
 
 export function TopBar({
@@ -54,6 +62,7 @@ export function TopBar({
   onLogout,
   onNavigate,
   onSelectTrack,
+  onSelectSpotifyTrack,
 }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -62,6 +71,12 @@ export function TopBar({
     artists: [],
     albums: [],
     playlists: [],
+  });
+  const [spotifySuggestions, setSpotifySuggestions] = useState<SpotifySearchResponse>({
+    configured: false,
+    artists: [],
+    albums: [],
+    tracks: [],
   });
 
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -84,6 +99,7 @@ export function TopBar({
     const trimmed = searchQuery.trim();
     if (!trimmed) {
       setSuggestions({ tracks: [], artists: [], albums: [], playlists: [] });
+      setSpotifySuggestions({ configured: false, artists: [], albums: [], tracks: [] });
       return;
     }
 
@@ -93,6 +109,13 @@ export function TopBar({
         .then((res) => setSuggestions(res))
         .catch(() =>
           setSuggestions({ tracks: [], artists: [], albums: [], playlists: [] })
+        );
+
+      api
+        .spotifySearch(trimmed, 4)
+        .then((res) => setSpotifySuggestions(res))
+        .catch(() =>
+          setSpotifySuggestions({ configured: false, artists: [], albums: [], tracks: [] })
         );
     }, 250);
 
@@ -122,8 +145,17 @@ export function TopBar({
     })),
   ].slice(0, 2);
 
+  const topSpotifyArtists = spotifySuggestions.artists.slice(0, 2);
+  const topSpotifyTracks = spotifySuggestions.tracks.slice(0, 3);
+  const topSpotifyAlbums = spotifySuggestions.albums.slice(0, 2);
+
   const hasSuggestions =
-    topTracks.length > 0 || topArtists.length > 0 || topCollections.length > 0;
+    topTracks.length > 0 ||
+    topArtists.length > 0 ||
+    topCollections.length > 0 ||
+    topSpotifyArtists.length > 0 ||
+    topSpotifyTracks.length > 0 ||
+    topSpotifyAlbums.length > 0;
 
   return (
     <header className="h-14 shrink-0 px-3 flex items-center justify-between gap-4 bg-transparent select-none relative z-30">
@@ -303,6 +335,109 @@ export function TopBar({
                             </p>
                             <p className="text-[11px] text-neutral-400 truncate">
                               {col.subtitle}
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {(topSpotifyArtists.length > 0 ||
+                    topSpotifyTracks.length > 0 ||
+                    topSpotifyAlbums.length > 0) && (
+                    <div className="px-2 py-1">
+                      <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                        Spotify Live Catalog
+                      </p>
+                      {topSpotifyArtists.map((ar) => (
+                        <button
+                          key={`dd-sp-ar-${ar.spotify_id}`}
+                          type="button"
+                          onClick={() => {
+                            onNavigate({ type: 'spotify-artist', spotifyId: ar.spotify_id });
+                            setDropdownOpen(false);
+                          }}
+                          className="w-full px-2 py-1.5 rounded-md hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                        >
+                          <div className="w-8 h-8 rounded-full overflow-hidden bg-[#181818] flex items-center justify-center shrink-0">
+                            {ar.avatar_url ? (
+                              <img
+                                src={ar.avatar_url}
+                                alt={ar.name}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Mic2 className="w-3.5 h-3.5 text-white" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-white truncate">
+                              {ar.name}
+                            </p>
+                            <p className="text-[11px] text-neutral-400">Artist • Discography</p>
+                          </div>
+                        </button>
+                      ))}
+
+                      {topSpotifyAlbums.map((al) => (
+                        <button
+                          key={`dd-sp-al-${al.spotify_id}`}
+                          type="button"
+                          onClick={() => {
+                            onNavigate({ type: 'spotify-album', spotifyId: al.spotify_id });
+                            setDropdownOpen(false);
+                          }}
+                          className="w-full px-2 py-1.5 rounded-md hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                        >
+                          <div className="w-8 h-8 rounded overflow-hidden bg-[#181818] flex items-center justify-center shrink-0">
+                            {al.cover_url ? (
+                              <img
+                                src={al.cover_url}
+                                alt={al.title}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Disc3 className="w-3.5 h-3.5 text-white" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-white truncate">
+                              {al.title}
+                            </p>
+                            <p className="text-[11px] text-neutral-400 truncate">
+                              Album • {al.artist_name}
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+
+                      {topSpotifyTracks.map((tr) => (
+                        <button
+                          key={`dd-sp-tr-${tr.spotify_id}`}
+                          type="button"
+                          onClick={() => {
+                            onSelectSpotifyTrack(tr);
+                            setDropdownOpen(false);
+                          }}
+                          className="w-full px-2 py-1.5 rounded-md hover:bg-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                        >
+                          <div className="w-8 h-8 rounded overflow-hidden bg-[#181818] flex items-center justify-center shrink-0">
+                            {tr.cover_url ? (
+                              <img
+                                src={tr.cover_url}
+                                alt={tr.title}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Play className="w-3.5 h-3.5 text-white fill-white" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-white truncate">
+                              {tr.title}
+                            </p>
+                            <p className="text-[11px] text-neutral-400 truncate">
+                              Song • {tr.artist_name}
                             </p>
                           </div>
                         </button>

@@ -12,6 +12,7 @@ import type { Track } from '../types/music';
 import { extractDominantColor } from '../utils/ambientColor';
 
 export type RepeatMode = 'off' | 'all' | 'one';
+export type MediaMode = 'audio' | 'video';
 
 export const EQ_BANDS = [
   { freq: 60, label: '60Hz', type: 'lowshelf' as BiquadFilterType },
@@ -46,6 +47,9 @@ interface PlayerContextValue {
   isMixingEnabled: boolean;
   crossfadeSec: number;
   previewNoticeVisible: boolean;
+  mediaMode: MediaMode;
+  videoLoading: boolean;
+  videoError: string | null;
   recentlyPlayed: Track[];
   userQueue: Track[];
   contextQueue: Track[];
@@ -67,6 +71,8 @@ interface PlayerContextValue {
   setAudioOutputDevice: (deviceId: string) => void;
   setMixingEnabled: (enabled: boolean) => void;
   dismissPreviewNotice: () => void;
+  switchMediaMode: (mode: MediaMode) => void;
+  registerVideoElement: (el: HTMLVideoElement | null) => void;
   playNextInQueue: (track: Track) => void;
   addToQueue: (track: Track) => void;
   reorderUserQueue: (tracks: Track[]) => void;
@@ -83,6 +89,11 @@ const PlayerContext = createContext<PlayerContextValue | null>(null);
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const videoSyncStateRef = useRef<{ time: number; wasPlaying: boolean }>({
+    time: 0,
+    wasPlaying: false,
+  });
   const audioCtxRef = useRef<AudioContext | null>(null);
   const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
   const filtersRef = useRef<BiquadFilterNode[]>([]);
@@ -107,6 +118,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [isMixingEnabled, setIsMixingEnabled] = useState(false);
   const [crossfadeSec, setCrossfadeSec] = useState(0);
   const [previewNoticeVisible, setPreviewNoticeVisible] = useState(false);
+  const [mediaMode, setMediaModeState] = useState<MediaMode>('audio');
+  const [videoLoading, setVideoLoading] = useState(false);
+  const [videoError, setVideoError] = useState<string | null>(null);
   const [recentlyPlayed, setRecentlyPlayed] = useState<Track[]>([]);
 
   const [userQueue, setUserQueue] = useState<Track[]>([]);
@@ -129,6 +143,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     ambientColor,
     isMixingEnabled,
     crossfadeSec,
+    mediaMode,
     userQueue,
     contextQueue,
   });
@@ -146,6 +161,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     ambientColor,
     isMixingEnabled,
     crossfadeSec,
+    mediaMode,
     userQueue,
     contextQueue,
   };
@@ -210,6 +226,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
       ensureAudioGraph();
       crossfadeTriggeredRef.current = false;
+      if (videoElRef.current) {
+        videoElRef.current.pause();
+      }
+      setMediaModeState('audio');
+      setVideoLoading(false);
+      setVideoError(null);
 
       const src = resolveMediaUrl(track.file_url);
       audio.src = src;
@@ -453,8 +475,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   );
 
   const togglePlay = useCallback(() => {
+    if (!stateRef.current.currentTrack) return;
+    if (stateRef.current.mediaMode === 'video' && videoElRef.current) {
+      const vid = videoElRef.current;
+      if (vid.paused) {
+        vid.play().catch(() => setIsPlaying(false));
+      } else {
+        vid.pause();
+      }
+      return;
+    }
     const audio = audioRef.current;
-    if (!audio || !stateRef.current.currentTrack) return;
+    if (!audio) return;
     ensureAudioGraph();
     if (audio.paused) {
       audio.play().catch(() => setIsPlaying(false));
@@ -464,6 +496,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [ensureAudioGraph]);
 
   const seek = useCallback((seconds: number) => {
+    if (stateRef.current.mediaMode === 'video' && videoElRef.current) {
+      const vid = videoElRef.current;
+      const clamped = Math.max(0, Math.min(seconds, vid.duration || seconds));
+      vid.currentTime = clamped;
+      setCurrentTime(clamped);
+      return;
+    }
     const audio = audioRef.current;
     if (!audio) return;
     const clamped = Math.max(0, Math.min(seconds, audio.duration || seconds));
@@ -481,6 +520,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       audioRef.current.volume = clamped;
       audioRef.current.muted = clamped === 0;
     }
+    if (videoElRef.current) {
+      videoElRef.current.volume = clamped;
+      videoElRef.current.muted = clamped === 0;
+    }
   }, []);
 
   const toggleMute = useCallback(() => {
@@ -488,6 +531,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const next = !prev;
       if (audioRef.current) {
         audioRef.current.muted = next;
+      }
+      if (videoElRef.current) {
+        videoElRef.current.muted = next;
       }
       return next;
     });
@@ -532,6 +578,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setPlaybackRateState(clamped);
     if (audioRef.current) {
       audioRef.current.playbackRate = clamped;
+    }
+    if (videoElRef.current) {
+      videoElRef.current.playbackRate = clamped;
     }
   }, []);
 
@@ -592,6 +641,123 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const dismissPreviewNotice = useCallback(() => {
     setPreviewNoticeVisible(false);
   }, []);
+
+  const switchMediaMode = useCallback(
+    (mode: MediaMode) => {
+      const active = stateRef.current.currentTrack;
+      if (!active) return;
+
+      if (mode === 'audio') {
+        const vid = videoElRef.current;
+        const syncTime = vid ? vid.currentTime || stateRef.current.currentTime : stateRef.current.currentTime;
+        const shouldPlay = vid ? !vid.paused : stateRef.current.isPlaying;
+        if (vid) vid.pause();
+        setMediaModeState('audio');
+        setVideoLoading(false);
+        setVideoError(null);
+
+        const audio = audioRef.current;
+        if (audio) {
+          ensureAudioGraph();
+          const maxDur = Number.isFinite(audio.duration) ? audio.duration : syncTime;
+          audio.currentTime = Math.min(syncTime, maxDur);
+          setCurrentTime(audio.currentTime);
+          if (shouldPlay) {
+            audio.play().catch(() => setIsPlaying(false));
+          }
+        }
+        return;
+      }
+
+      // Switching to video mode
+      const audio = audioRef.current;
+      videoSyncStateRef.current = {
+        time: audio ? audio.currentTime || 0 : stateRef.current.currentTime,
+        wasPlaying: audio ? !audio.paused : stateRef.current.isPlaying,
+      };
+      setMediaModeState('video');
+      setVideoError(null);
+
+      if (active.video_url) {
+        if (audio) audio.pause();
+        return;
+      }
+
+      setVideoLoading(true);
+      api
+        .fetchTrackVideo(active.id)
+        .then(({ video_url }) => {
+          if (stateRef.current.currentTrack?.id !== active.id) return;
+          if (audioRef.current) audioRef.current.pause();
+          setCurrentTrack((prev) => (prev && prev.id === active.id ? { ...prev, video_url } : prev));
+          setUserQueue((prev) =>
+            prev.map((t) => (t.id === active.id ? { ...t, video_url } : t))
+          );
+          setContextQueue((prev) =>
+            prev.map((t) => (t.id === active.id ? { ...t, video_url } : t))
+          );
+        })
+        .catch((err: unknown) => {
+          setVideoError(err instanceof Error ? err.message : 'Unable to load music video');
+          setMediaModeState('audio');
+        })
+        .finally(() => {
+          setVideoLoading(false);
+        });
+    },
+    [ensureAudioGraph]
+  );
+
+  const registerVideoElement = useCallback(
+    (el: HTMLVideoElement | null) => {
+      const prev = videoElRef.current;
+      if (prev && prev !== el) {
+        prev.onloadedmetadata = null;
+        prev.ontimeupdate = null;
+        prev.onplay = null;
+        prev.onpause = null;
+        prev.onended = null;
+      }
+      videoElRef.current = el;
+      if (!el) return;
+
+      el.volume = stateRef.current.volume;
+      el.muted = stateRef.current.isMuted;
+      el.playbackRate = stateRef.current.playbackRate;
+
+      el.onloadedmetadata = () => {
+        const { time, wasPlaying } = videoSyncStateRef.current;
+        const maxDur = Number.isFinite(el.duration) ? el.duration : time;
+        if (Number.isFinite(el.duration) && el.duration > 0) {
+          setDuration(el.duration);
+        }
+        el.currentTime = Math.min(time, maxDur);
+        if (wasPlaying) {
+          el.play().catch(() => setIsPlaying(false));
+        }
+      };
+      el.ontimeupdate = () => {
+        if (stateRef.current.mediaMode === 'video') {
+          setCurrentTime(el.currentTime || 0);
+        }
+      };
+      el.onplay = () => setIsPlaying(true);
+      el.onpause = () => {
+        if (stateRef.current.mediaMode === 'video') {
+          setIsPlaying(false);
+        }
+      };
+      el.onended = () => {
+        if (stateRef.current.repeatMode === 'one') {
+          el.currentTime = 0;
+          el.play().catch(() => setIsPlaying(false));
+          return;
+        }
+        nextTrack();
+      };
+    },
+    [nextTrack]
+  );
 
   // Broadcast state to Electron miniWindow
   useEffect(() => {
@@ -726,6 +892,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       audio.pause();
       audio.src = '';
     }
+    if (videoElRef.current) {
+      videoElRef.current.pause();
+    }
+    setMediaModeState('audio');
+    setVideoLoading(false);
+    setVideoError(null);
     setIsPlaying(false);
     setCurrentTime(0);
     setDuration(0);
@@ -780,6 +952,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         isMixingEnabled,
         crossfadeSec,
         previewNoticeVisible,
+        mediaMode,
+        videoLoading,
+        videoError,
         recentlyPlayed,
         userQueue,
         contextQueue,
@@ -801,6 +976,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setAudioOutputDevice,
         setMixingEnabled,
         dismissPreviewNotice,
+        switchMediaMode,
+        registerVideoElement,
         playNextInQueue,
         addToQueue,
         reorderUserQueue,

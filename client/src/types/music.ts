@@ -49,6 +49,8 @@ export interface Track {
   play_count: number;
   is_preview?: number;
   youtube_id?: string;
+  spotify_id?: string;
+  video_url?: string;
   created_at?: string;
   artist_name?: string;
   album_title?: string;
@@ -69,6 +71,55 @@ export interface DiscoverResult {
   duration_sec: number;
   thumbnail: string;
   url: string;
+}
+
+export interface SpotifyArtistItem {
+  spotify_id: string;
+  name: string;
+  avatar_url: string;
+  followers: number;
+  genres: string[];
+}
+
+export interface SpotifyAlbumItem {
+  spotify_id: string;
+  title: string;
+  artist_name: string;
+  artist_spotify_id: string;
+  cover_url: string;
+  release_year: number | null;
+  album_group?: string;
+  total_tracks?: number;
+}
+
+export interface SpotifyTrackItem {
+  spotify_id: string;
+  title: string;
+  artist_name: string;
+  artist_spotify_id: string;
+  album_title: string;
+  album_spotify_id: string;
+  cover_url: string;
+  duration_sec: number;
+}
+
+export interface SpotifySearchResponse {
+  configured: boolean;
+  artists: SpotifyArtistItem[];
+  albums: SpotifyAlbumItem[];
+  tracks: SpotifyTrackItem[];
+}
+
+export interface SpotifyArtistDetailResponse {
+  artist: SpotifyArtistItem;
+  topTracks: SpotifyTrackItem[];
+  albums: SpotifyAlbumItem[];
+  singles: SpotifyAlbumItem[];
+}
+
+export interface SpotifyAlbumDetailResponse {
+  album: SpotifyAlbumItem;
+  tracks: SpotifyTrackItem[];
 }
 
 export interface HomeResponse {
@@ -112,6 +163,8 @@ export type RouteView =
   | { type: 'playlist'; id: number }
   | { type: 'artist'; id: number }
   | { type: 'album'; id: number }
+  | { type: 'spotify-artist'; spotifyId: string }
+  | { type: 'spotify-album'; spotifyId: string }
   | { type: 'likes' }
   | { type: 'lyrics' }
   | { type: 'profile' };

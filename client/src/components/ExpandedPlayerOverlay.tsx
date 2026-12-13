@@ -4,9 +4,12 @@ import {
   ChevronDown,
   Disc3,
   Download,
+  Film,
   Heart,
   ListOrdered,
+  Loader2,
   Mic2,
+  Music2,
   Pause,
   Play,
   Repeat,
@@ -47,10 +50,15 @@ export function ExpandedPlayerOverlay({
     isShuffle,
     repeatMode,
     ambientColor,
+    mediaMode,
+    videoLoading,
+    videoError,
     isExpandedOpen,
     isQueueOpen,
     setExpandedOpen,
     setQueueOpen,
+    switchMediaMode,
+    registerVideoElement,
     togglePlay,
     seek,
     nextTrack,
@@ -66,6 +74,13 @@ export function ExpandedPlayerOverlay({
   const canvasGifUrl = currentTrack?.canvas_gif_url || '';
   const visualUrl = coverUrl || canvasGifUrl;
 
+  const handleCollapse = () => {
+    if (mediaMode === 'video') {
+      switchMediaMode('audio');
+    }
+    setExpandedOpen(false);
+  };
+
   return (
     <AnimatePresence>
       {isExpandedOpen && currentTrack && (
@@ -80,7 +95,7 @@ export function ExpandedPlayerOverlay({
           dragElastic={{ top: 0, bottom: 0.5 }}
           onDragEnd={(_e, info) => {
             if (info.offset.y > 120 || info.velocity.y > 500) {
-              setExpandedOpen(false);
+              handleCollapse();
             }
           }}
           className="fixed inset-0 z-50 bg-[#0a0a0a] text-white flex flex-col overflow-hidden"
@@ -109,20 +124,42 @@ export function ExpandedPlayerOverlay({
             <button
               type="button"
               onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => setExpandedOpen(false)}
+              onClick={handleCollapse}
               title="Collapse"
               className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer"
             >
               <ChevronDown className="w-5 h-5" />
             </button>
 
-            <div className="text-center">
-              <p className="text-[11px] uppercase tracking-widest text-neutral-300 font-semibold">
-                Now Playing
-              </p>
-              <p className="text-xs text-neutral-400 truncate max-w-xs">
-                {currentTrack.album_title || 'Single'}
-              </p>
+            {/* Audio | Video Segmented Pill */}
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="inline-flex items-center p-1 rounded-full bg-white/10 border border-white/10"
+            >
+              <button
+                type="button"
+                onClick={() => switchMediaMode('audio')}
+                className={`px-3.5 py-1 rounded-full text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  mediaMode === 'audio'
+                    ? 'bg-white text-black'
+                    : 'text-neutral-300 hover:text-white'
+                }`}
+              >
+                <Music2 className="w-3.5 h-3.5" />
+                <span>Audio</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => switchMediaMode('video')}
+                className={`px-3.5 py-1 rounded-full text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  mediaMode === 'video'
+                    ? 'bg-white text-black'
+                    : 'text-neutral-300 hover:text-white'
+                }`}
+              >
+                <Film className="w-3.5 h-3.5" />
+                <span>Video</span>
+              </button>
             </div>
 
             {canvasGifUrl ? (
@@ -150,18 +187,48 @@ export function ExpandedPlayerOverlay({
             onPointerDown={(e) => e.stopPropagation()}
             className="flex-1 min-h-0 overflow-y-auto dark-scrollbar px-6 pb-8 flex flex-col items-center justify-center max-w-3xl w-full mx-auto gap-6 relative z-10"
           >
-            {/* Cover Art / Canvas GIF */}
-            <div className="w-full max-w-sm aspect-square rounded-2xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.65)] bg-gradient-to-br from-emerald-600/80 to-slate-900 flex items-center justify-center">
-              {visualUrl ? (
-                <img
-                  src={resolveMediaUrl(visualUrl)}
-                  alt={currentTrack.title}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <Disc3 className="w-28 h-28 text-white/85" />
-              )}
-            </div>
+            {/* Cover Art / Canvas GIF OR Official MV Video Player */}
+            {mediaMode === 'video' ? (
+              <div className="w-full max-w-2xl aspect-video rounded-2xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.65)] bg-black border border-white/10 flex items-center justify-center relative">
+                {videoLoading || !currentTrack.video_url ? (
+                  <div className="flex flex-col items-center gap-2.5 text-neutral-300">
+                    <Loader2
+                      className="w-8 h-8 animate-spin"
+                      style={{ color: 'var(--accent-color)' }}
+                    />
+                    <span className="text-xs font-semibold">
+                      Loading Official Music Video...
+                    </span>
+                  </div>
+                ) : (
+                  <video
+                    ref={registerVideoElement}
+                    src={resolveMediaUrl(currentTrack.video_url)}
+                    playsInline
+                    onClick={togglePlay}
+                    className="w-full h-full object-contain cursor-pointer"
+                  />
+                )}
+              </div>
+            ) : (
+              <div className="w-full max-w-sm aspect-square rounded-2xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.65)] bg-gradient-to-br from-emerald-600/80 to-slate-900 flex items-center justify-center">
+                {visualUrl ? (
+                  <img
+                    src={resolveMediaUrl(visualUrl)}
+                    alt={currentTrack.title}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <Disc3 className="w-28 h-28 text-white/85" />
+                )}
+              </div>
+            )}
+
+            {videoError && (
+              <p className="text-xs text-red-300 bg-red-500/10 border border-red-500/25 px-3 py-1.5 rounded-full">
+                {videoError}
+              </p>
+            )}
 
             {/* Track Info */}
             <div className="w-full text-center">

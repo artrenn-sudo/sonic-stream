@@ -15,12 +15,20 @@ import { QueuePanel } from './components/QueuePanel';
 import { ResizeHandle } from './components/ResizeHandle';
 import { RightSidebar } from './components/RightSidebar';
 import { SearchView } from './components/SearchView';
+import { SpotifyDetailView } from './components/SpotifyDetailView';
 import { Toast } from './components/Toast';
 import { TopBar } from './components/TopBar';
 import { TrackContextMenu } from './components/TrackContextMenu';
 import { UploadStudioModal } from './components/UploadStudioModal';
 import { usePlayer } from './context/PlayerContext';
-import type { HomeResponse, Playlist, RouteView, Track, User } from './types/music';
+import type {
+  HomeResponse,
+  Playlist,
+  RouteView,
+  SpotifyTrackItem,
+  Track,
+  User,
+} from './types/music';
 
 const STORAGE_KEYS = {
   leftWidth: 'sonic_stream_left_width',
@@ -382,6 +390,20 @@ export function App() {
     [showToast]
   );
 
+  const handleSelectSpotifyTrack = useCallback(
+    async (item: SpotifyTrackItem) => {
+      showToast(`Loading full track: "${item.title}"...`);
+      try {
+        const { track } = await api.playSpotifyTrack(item);
+        playTrack(track, [track], 'Spotify');
+        loadHome();
+      } catch (err: unknown) {
+        showToast(err instanceof Error ? err.message : 'Failed to load full track');
+      }
+    },
+    [playTrack, loadHome, showToast]
+  );
+
   const handleLogout = useCallback(() => {
     setStoredToken(null);
     setUser(null);
@@ -421,6 +443,7 @@ export function App() {
         onLogout={handleLogout}
         onNavigate={navigateTo}
         onSelectTrack={(track) => playTrack(track, [track], 'Search')}
+        onSelectSpotifyTrack={handleSelectSpotifyTrack}
       />
 
       {/* 3-Column Floating Layout */}
@@ -482,6 +505,15 @@ export function App() {
             error={error}
             searchQuery={searchQuery}
             onNavigate={navigateTo}
+          />
+        ) : currentView.type === 'spotify-artist' ||
+          currentView.type === 'spotify-album' ? (
+          <SpotifyDetailView
+            route={currentView}
+            onNavigate={navigateTo}
+            onPlayTrack={playTrack}
+            onLibraryChanged={loadHome}
+            onShowToast={showToast}
           />
         ) : (
           <DetailView

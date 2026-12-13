@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AudioLines,
   Disc3,
   Heart,
   History,
@@ -10,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { usePlayer } from '../context/PlayerContext';
 import type { RouteView, SearchResponse, Track } from '../types/music';
 
 interface SearchViewProps {
@@ -18,7 +20,7 @@ interface SearchViewProps {
   onSelectQuery: (q: string) => void;
   onClearRecent: () => void;
   onNavigate: (view: RouteView) => void;
-  onPlayTrack: (track: Track) => void;
+  onPlayTrack: (track: Track, contextList?: Track[], contextLabel?: string) => void;
   onToggleLike: (track: Track) => void;
   onOpenContextMenu: (track: Track, x: number, y: number) => void;
 }
@@ -51,6 +53,7 @@ export function SearchView({
   onToggleLike,
   onOpenContextMenu,
 }: SearchViewProps) {
+  const { currentTrack, isPlaying } = usePlayer();
   const [activeTab, setActiveTab] = useState<SearchTab>('All');
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState<SearchResponse>({
@@ -193,7 +196,7 @@ export function SearchView({
                 <h2 className="text-lg font-bold text-white mb-3">Top result</h2>
                 {topTrack ? (
                   <div
-                    onClick={() => onPlayTrack(topTrack)}
+                    onClick={() => onPlayTrack(topTrack, results.tracks, `Search: ${trimmed}`)}
                     className="rounded-xl bg-[#181818] hover:bg-[#242424] p-5 transition-colors cursor-pointer group relative"
                   >
                     <div className="w-24 h-24 rounded-lg bg-gradient-to-br from-emerald-500/80 to-teal-950 flex items-center justify-center mb-4 shadow-lg">
@@ -234,57 +237,70 @@ export function SearchView({
                 <section>
                   <h2 className="text-lg font-bold text-white mb-3">Songs</h2>
                   <div className="space-y-1">
-                    {results.tracks.slice(0, 4).map((track) => (
-                      <div
-                        key={track.id}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          onOpenContextMenu(track, e.clientX, e.clientY);
-                        }}
-                        className="px-3 py-2 rounded-md hover:bg-white/10 flex items-center gap-3 group"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onPlayTrack(track)}
-                          className="w-9 h-9 rounded bg-[#242424] flex items-center justify-center shrink-0 cursor-pointer"
+                    {results.tracks.slice(0, 4).map((track) => {
+                      const isActive = currentTrack?.id === track.id;
+                      return (
+                        <div
+                          key={track.id}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            onOpenContextMenu(track, e.clientX, e.clientY);
+                          }}
+                          className="px-3 py-2 rounded-md hover:bg-white/10 flex items-center gap-3 group"
                         >
-                          <Play className="w-3.5 h-3.5 text-white fill-white" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onPlayTrack(track)}
-                          className="min-w-0 flex-1 text-left cursor-pointer"
-                        >
-                          <p className="text-sm font-medium text-white truncate">
-                            {track.title}
-                          </p>
-                          <p className="text-xs text-neutral-400 truncate">
-                            {track.artist_name || 'Artist'}
-                          </p>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onToggleLike(track)}
-                          className="p-1.5 text-neutral-400 hover:text-white cursor-pointer"
-                        >
-                          <Heart
-                            className={`w-4 h-4 ${
-                              track.is_liked ? 'fill-[var(--accent-color)] text-[var(--accent-color)]' : ''
-                            }`}
-                          />
-                        </button>
-                        <span className="text-xs text-neutral-400 tabular-nums w-10 text-right">
-                          {formatDuration(track.duration_sec)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={(e) => onOpenContextMenu(track, e.clientX, e.clientY)}
-                          className="p-1 text-neutral-400 hover:text-white cursor-pointer"
-                        >
-                          <MoreHorizontal className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ))}
+                          <button
+                            type="button"
+                            onClick={() => onPlayTrack(track, results.tracks, `Search: ${trimmed}`)}
+                            className="w-9 h-9 rounded bg-[#242424] flex items-center justify-center shrink-0 cursor-pointer"
+                          >
+                            {isActive && isPlaying ? (
+                              <AudioLines
+                                className="w-4 h-4 animate-pulse"
+                                style={{ color: 'var(--accent-color)' }}
+                              />
+                            ) : (
+                              <Play className="w-3.5 h-3.5 text-white fill-white" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onPlayTrack(track, results.tracks, `Search: ${trimmed}`)}
+                            className="min-w-0 flex-1 text-left cursor-pointer"
+                          >
+                            <p
+                              className="text-sm font-medium truncate"
+                              style={{ color: isActive ? 'var(--accent-color)' : '#ffffff' }}
+                            >
+                              {track.title}
+                            </p>
+                            <p className="text-xs text-neutral-400 truncate">
+                              {track.artist_name || 'Artist'}
+                            </p>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onToggleLike(track)}
+                            className="p-1.5 text-neutral-400 hover:text-white cursor-pointer"
+                          >
+                            <Heart
+                              className={`w-4 h-4 ${
+                                track.is_liked ? 'fill-[var(--accent-color)] text-[var(--accent-color)]' : ''
+                              }`}
+                            />
+                          </button>
+                          <span className="text-xs text-neutral-400 tabular-nums w-10 text-right">
+                            {formatDuration(track.duration_sec)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => onOpenContextMenu(track, e.clientX, e.clientY)}
+                            className="p-1 text-neutral-400 hover:text-white cursor-pointer"
+                          >
+                            <MoreHorizontal className="w-4 h-4" />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 </section>
               )}
@@ -294,56 +310,71 @@ export function SearchView({
           {/* Full Tracks Tab */}
           {activeTab === 'Tracks' && results.tracks.length > 0 && (
             <section className="space-y-1">
-              {results.tracks.map((track) => (
-                <div
-                  key={track.id}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    onOpenContextMenu(track, e.clientX, e.clientY);
-                  }}
-                  className="px-3 py-2 rounded-md hover:bg-white/10 flex items-center gap-3 group"
-                >
-                  <button
-                    type="button"
-                    onClick={() => onPlayTrack(track)}
-                    className="w-9 h-9 rounded bg-[#242424] flex items-center justify-center shrink-0 cursor-pointer"
+              {results.tracks.map((track) => {
+                const isActive = currentTrack?.id === track.id;
+                return (
+                  <div
+                    key={track.id}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      onOpenContextMenu(track, e.clientX, e.clientY);
+                    }}
+                    className="px-3 py-2 rounded-md hover:bg-white/10 flex items-center gap-3 group"
                   >
-                    <Play className="w-3.5 h-3.5 text-white fill-white" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onPlayTrack(track)}
-                    className="min-w-0 flex-1 text-left cursor-pointer"
-                  >
-                    <p className="text-sm font-medium text-white truncate">{track.title}</p>
-                    <p className="text-xs text-neutral-400 truncate">
-                      {track.artist_name || 'Artist'}
-                      {track.album_title ? ` • ${track.album_title}` : ''}
-                    </p>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onToggleLike(track)}
-                    className="p-1.5 text-neutral-400 hover:text-white cursor-pointer"
-                  >
-                    <Heart
-                      className={`w-4 h-4 ${
-                        track.is_liked ? 'fill-[var(--accent-color)] text-[var(--accent-color)]' : ''
-                      }`}
-                    />
-                  </button>
-                  <span className="text-xs text-neutral-400 tabular-nums w-10 text-right">
-                    {formatDuration(track.duration_sec)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={(e) => onOpenContextMenu(track, e.clientX, e.clientY)}
-                    className="p-1 text-neutral-400 hover:text-white cursor-pointer"
-                  >
-                    <MoreHorizontal className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
+                    <button
+                      type="button"
+                      onClick={() => onPlayTrack(track, results.tracks, `Search: ${trimmed}`)}
+                      className="w-9 h-9 rounded bg-[#242424] flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      {isActive && isPlaying ? (
+                        <AudioLines
+                          className="w-4 h-4 animate-pulse"
+                          style={{ color: 'var(--accent-color)' }}
+                        />
+                      ) : (
+                        <Play className="w-3.5 h-3.5 text-white fill-white" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onPlayTrack(track, results.tracks, `Search: ${trimmed}`)}
+                      className="min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <p
+                        className="text-sm font-medium truncate"
+                        style={{ color: isActive ? 'var(--accent-color)' : '#ffffff' }}
+                      >
+                        {track.title}
+                      </p>
+                      <p className="text-xs text-neutral-400 truncate">
+                        {track.artist_name || 'Artist'}
+                        {track.album_title ? ` • ${track.album_title}` : ''}
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleLike(track)}
+                      className="p-1.5 text-neutral-400 hover:text-white cursor-pointer"
+                    >
+                      <Heart
+                        className={`w-4 h-4 ${
+                          track.is_liked ? 'fill-[var(--accent-color)] text-[var(--accent-color)]' : ''
+                        }`}
+                      />
+                    </button>
+                    <span className="text-xs text-neutral-400 tabular-nums w-10 text-right">
+                      {formatDuration(track.duration_sec)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => onOpenContextMenu(track, e.clientX, e.clientY)}
+                      className="p-1 text-neutral-400 hover:text-white cursor-pointer"
+                    >
+                      <MoreHorizontal className="w-4 h-4" />
+                    </button>
+                  </div>
+                );
+              })}
             </section>
           )}
 

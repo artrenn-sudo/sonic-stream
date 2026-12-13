@@ -3,10 +3,12 @@ import { api, getStoredToken, setStoredToken } from './api/client';
 import { AuthModal } from './components/AuthModal';
 import { CreatePlaylistModal } from './components/CreatePlaylistModal';
 import { DetailView } from './components/DetailView';
+import { ExpandedPlayerOverlay } from './components/ExpandedPlayerOverlay';
 import { HomeView } from './components/HomeView';
 import { LeftSidebar } from './components/LeftSidebar';
 import { PlayerBar } from './components/PlayerBar';
 import { ProfileView } from './components/ProfileView';
+import { QueuePanel } from './components/QueuePanel';
 import { ResizeHandle } from './components/ResizeHandle';
 import { RightSidebar } from './components/RightSidebar';
 import { SearchView } from './components/SearchView';
@@ -14,14 +16,8 @@ import { Toast } from './components/Toast';
 import { TopBar } from './components/TopBar';
 import { TrackContextMenu } from './components/TrackContextMenu';
 import { UploadStudioModal } from './components/UploadStudioModal';
-import type {
-  FeaturedTrack,
-  HomeResponse,
-  Playlist,
-  RouteView,
-  Track,
-  User,
-} from './types/music';
+import { usePlayer } from './context/PlayerContext';
+import type { HomeResponse, Playlist, RouteView, Track, User } from './types/music';
 
 const STORAGE_KEYS = {
   leftWidth: 'sonic_stream_left_width',
@@ -69,6 +65,14 @@ function readRecentSearches(): string[] {
 }
 
 export function App() {
+  const {
+    playTrack,
+    playNextInQueue,
+    addToQueue,
+    updateTrackLiked,
+    userQueue,
+  } = usePlayer();
+
   const [user, setUser] = useState<User | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [createPlaylistOpen, setCreatePlaylistOpen] = useState(false);
@@ -99,32 +103,7 @@ export function App() {
     readStoredBoolean(STORAGE_KEYS.isRightOpen, true)
   );
 
-  const [featuredTrack, setFeaturedTrack] = useState<FeaturedTrack>({
-    id: 1,
-    title: 'Demo Chill Wave',
-    artist: 'Velvet Horizon',
-    subtitle: 'Midnight Drift',
-    accentGradient: 'from-emerald-500/80 to-teal-950',
-    lyricsPreview: [
-      'Warm ambient tones drifting',
-      'through the midnight air,',
-      'soft neon reflections fade',
-      'into quiet analog waves.',
-    ],
-    durationSec: 5,
-    fileUrl: '/uploads/audio/demo_chill.wav',
-    isLiked: false,
-  });
-
-  const [queue, setQueue] = useState<Track[]>([]);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [isShuffle, setIsShuffle] = useState(false);
-  const [isRepeat, setIsRepeat] = useState(false);
-  const [isMuted, setIsMuted] = useState(false);
-  const [volume, setVolume] = useState(80);
-  const [progressSec, setProgressSec] = useState(0);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-
   const [contextMenu, setContextMenu] = useState<{
     track: Track;
     x: number;
@@ -290,44 +269,22 @@ export function App() {
     [navigateTo]
   );
 
-  const handlePlayTrack = useCallback((track: Track) => {
-    const lyricsLines = track.lyrics
-      ? track.lyrics.split('\n').filter(Boolean)
-      : ['Instrumental frequency', 'streaming in high fidelity.'];
-    setFeaturedTrack({
-      id: track.id,
-      title: track.title,
-      artist: track.artist_name || 'Artist',
-      subtitle: track.album_title || 'Single',
-      accentGradient: 'from-emerald-500/80 to-teal-950',
-      lyricsPreview: lyricsLines,
-      durationSec: track.duration_sec || 5,
-      fileUrl: track.file_url,
-      isLiked: Boolean(track.is_liked),
-    });
-    setProgressSec(0);
-    setIsPlaying(true);
-  }, []);
-
   const handleToggleLikeTrack = useCallback(
-    async (trackId: number | undefined) => {
-      if (!trackId) return;
+    async (track: Track) => {
       if (!user) {
         setAuthModalOpen(true);
         return;
       }
       try {
-        const { liked } = await api.toggleLike(trackId);
-        setFeaturedTrack((prev) =>
-          prev.id === trackId ? { ...prev, isLiked: liked } : prev
-        );
+        const { liked } = await api.toggleLike(track.id);
+        updateTrackLiked(track.id, liked);
         setDetailRefreshKey((k) => k + 1);
         showToast(liked ? 'Added to Liked Songs' : 'Removed from Liked Songs');
       } catch (err: unknown) {
         showToast(err instanceof Error ? err.message : 'Failed to update like');
       }
     },
-    [user, showToast]
+    [user, updateTrackLiked, showToast]
   );
 
   const handleAddToPlaylist = useCallback(
@@ -397,11 +354,11 @@ export function App() {
         onOpenAuth={() => setAuthModalOpen(true)}
         onLogout={handleLogout}
         onNavigate={navigateTo}
-        onSelectTrack={handlePlayTrack}
+        onSelectTrack={(track) => playTrack(track, [track], 'Search')}
       />
 
       {/* 3-Column Floating Layout */}
-      <div className="flex-1 min-h-0 px-2 flex items-stretch overflow-hidden">
+      <div className="flex-1 min-h-0 px-2 pb-2 flex items-stretch overflow-hidden">
         <LeftSidebar
           width={leftWidth}
           playlists={homeData.playlists}
@@ -441,11 +398,9 @@ export function App() {
               }
             }}
             onNavigate={navigateTo}
-            onPlayTrack={handlePlayTrack}
-            onToggleLike={(track) => handleToggleLikeTrack(track.id)}
-            onOpenContextMenu={(track, x, y) =>
-              setContextMenu({ track, x, y })
-            }
+            onPlayTrack={playTrack}
+            onToggleLike={handleToggleLikeTrack}
+            onOpenContextMenu={(track, x, y) => setContextMenu({ track, x, y })}
           />
         ) : currentView.type === 'profile' && user ? (
           <ProfileView user={user} onUserUpdated={setUser} />
@@ -464,11 +419,11 @@ export function App() {
             route={currentView}
             currentUser={user}
             refreshKey={detailRefreshKey}
-            onPlayTrack={handlePlayTrack}
+            onPlayTrack={playTrack}
             onNavigate={navigateTo}
             onLibraryChanged={loadHome}
             onRequireAuth={() => setAuthModalOpen(true)}
-            onToggleLike={(track) => handleToggleLikeTrack(track.id)}
+            onToggleLike={handleToggleLikeTrack}
             onOpenContextMenu={(track, x, y, playlistContextId) =>
               setContextMenu({ track, x, y, playlistContextId })
             }
@@ -480,7 +435,6 @@ export function App() {
             <ResizeHandle onDragDelta={handleRightDrag} />
             <RightSidebar
               width={rightWidth}
-              track={featuredTrack}
               onClose={() => setIsRightOpen(false)}
             />
           </>
@@ -488,27 +442,17 @@ export function App() {
       </div>
 
       <PlayerBar
-        track={featuredTrack}
-        isPlaying={isPlaying}
-        isLiked={Boolean(featuredTrack.isLiked)}
-        isShuffle={isShuffle}
-        isRepeat={isRepeat}
         isRightOpen={isRightOpen}
-        isMuted={isMuted}
-        volume={volume}
-        progressSec={progressSec}
-        onTogglePlay={() => setIsPlaying((prev) => !prev)}
-        onToggleLike={() => handleToggleLikeTrack(featuredTrack.id)}
-        onToggleShuffle={() => setIsShuffle((prev) => !prev)}
-        onToggleRepeat={() => setIsRepeat((prev) => !prev)}
         onToggleRightSidebar={() => setIsRightOpen((prev) => !prev)}
-        onToggleMute={() => setIsMuted((prev) => !prev)}
-        onVolumeChange={(val) => {
-          setVolume(val);
-          if (val > 0 && isMuted) setIsMuted(false);
-        }}
-        onSeekChange={setProgressSec}
+        onToggleLike={handleToggleLikeTrack}
       />
+
+      <ExpandedPlayerOverlay
+        onNavigate={navigateTo}
+        onToggleLike={handleToggleLikeTrack}
+      />
+
+      <QueuePanel />
 
       <TrackContextMenu
         track={contextMenu?.track || null}
@@ -517,12 +461,12 @@ export function App() {
         canRemoveFromPlaylist={Boolean(contextMenu?.playlistContextId)}
         onClose={() => setContextMenu(null)}
         onPlayNext={(track) => {
-          setQueue((prev) => [track, ...prev]);
-          showToast(`"${track.title}" will play next (${queue.length + 1} in queue)`);
+          playNextInQueue(track);
+          showToast(`"${track.title}" will play next (${userQueue.length + 1} in queue)`);
         }}
         onAddToQueue={(track) => {
-          setQueue((prev) => [...prev, track]);
-          showToast(`Added "${track.title}" to queue (${queue.length + 1} in queue)`);
+          addToQueue(track);
+          showToast(`Added "${track.title}" to queue (${userQueue.length + 1} in queue)`);
         }}
         onAddToPlaylist={handleAddToPlaylist}
         onRemoveFromPlaylist={
@@ -533,7 +477,7 @@ export function App() {
         }
         onGoToArtist={(artistId) => navigateTo({ type: 'artist', id: artistId })}
         onGoToAlbum={(albumId) => navigateTo({ type: 'album', id: albumId })}
-        onToggleLike={(track) => handleToggleLikeTrack(track.id)}
+        onToggleLike={handleToggleLikeTrack}
       />
 
       <AuthModal
@@ -559,7 +503,7 @@ export function App() {
         onClose={() => setUploadModalOpen(false)}
         onUploaded={(track) => {
           loadHome();
-          handlePlayTrack(track);
+          playTrack(track, [track], 'Uploads');
           showToast(`Published "${track.title}"`);
         }}
       />

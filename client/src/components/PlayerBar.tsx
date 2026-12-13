@@ -1,234 +1,316 @@
+import { useRef, useState } from 'react';
+import { AnimatePresence, motion, useMotionValue, useTransform } from 'framer-motion';
 import {
+  ChevronUp,
   Disc3,
   Heart,
   ListOrdered,
-  Maximize2,
   Mic2,
   PanelRight,
   Pause,
   Play,
   Repeat,
+  Repeat1,
   Shuffle,
   SkipBack,
   SkipForward,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { FeaturedTrack } from '../types/music';
+import { resolveMediaUrl } from '../api/client';
+import { usePlayer } from '../context/PlayerContext';
+import type { Track } from '../types/music';
 
 interface PlayerBarProps {
-  track: FeaturedTrack;
-  isPlaying: boolean;
-  isLiked: boolean;
-  isShuffle: boolean;
-  isRepeat: boolean;
   isRightOpen: boolean;
-  isMuted: boolean;
-  volume: number;
-  progressSec: number;
-  onTogglePlay: () => void;
-  onToggleLike: () => void;
-  onToggleShuffle: () => void;
-  onToggleRepeat: () => void;
   onToggleRightSidebar: () => void;
-  onToggleMute: () => void;
-  onVolumeChange: (val: number) => void;
-  onSeekChange: (sec: number) => void;
+  onToggleLike: (track: Track) => void;
 }
 
 function formatTime(seconds: number): string {
-  const safe = Math.max(0, Math.floor(seconds));
+  const safe = Math.max(0, Math.floor(seconds || 0));
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
 export function PlayerBar({
-  track,
-  isPlaying,
-  isLiked,
-  isShuffle,
-  isRepeat,
   isRightOpen,
-  isMuted,
-  volume,
-  progressSec,
-  onTogglePlay,
-  onToggleLike,
-  onToggleShuffle,
-  onToggleRepeat,
   onToggleRightSidebar,
-  onToggleMute,
-  onVolumeChange,
-  onSeekChange,
+  onToggleLike,
 }: PlayerBarProps) {
-  const effectiveVolume = isMuted ? 0 : volume;
+  const {
+    currentTrack,
+    isPlaying,
+    currentTime,
+    duration,
+    volume,
+    isMuted,
+    isShuffle,
+    repeatMode,
+    isQueueOpen,
+    togglePlay,
+    seek,
+    setVolume,
+    toggleMute,
+    nextTrack,
+    prevTrack,
+    toggleShuffle,
+    cycleRepeat,
+    stopAndDismiss,
+    setExpandedOpen,
+    setQueueOpen,
+  } = usePlayer();
+
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const x = useMotionValue(0);
+  const dragOpacity = useTransform(x, [-420, 0, 420], [0.25, 1, 0.25]);
+  const [pastThreshold, setPastThreshold] = useState(false);
+
+  const effectiveVolume = isMuted ? 0 : Math.round(volume * 100);
+  const coverUrl = currentTrack?.cover_url || currentTrack?.canvas_gif_url || '';
 
   return (
-    <footer className="h-20 shrink-0 bg-black px-4 flex items-center justify-between gap-4 select-none">
-      {/* Left: Active Track Info */}
-      <div className="flex items-center gap-3 w-[30%] min-w-[180px]">
-        <div
-          className={`w-14 h-14 shrink-0 rounded-md bg-gradient-to-br ${track.accentGradient} flex items-center justify-center`}
+    <AnimatePresence>
+      {currentTrack && (
+        <motion.footer
+          ref={barRef}
+          key="mini-player-bar"
+          initial={{ y: 80, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          exit={{ y: 80, opacity: 0 }}
+          transition={{ type: 'spring', damping: 28, stiffness: 280 }}
+          drag="x"
+          dragSnapToOrigin
+          dragElastic={0.35}
+          style={{ x, opacity: dragOpacity }}
+          onDrag={(_e, info) => {
+            const width = barRef.current?.offsetWidth || 900;
+            setPastThreshold(Math.abs(info.offset.x) > width * 0.35);
+          }}
+          onDragEnd={(_e, info) => {
+            const width = barRef.current?.offsetWidth || 900;
+            const shouldDismiss = Math.abs(info.offset.x) > width * 0.35;
+            setPastThreshold(false);
+            if (shouldDismiss) {
+              stopAndDismiss();
+            }
+          }}
+          className="h-20 shrink-0 bg-black px-4 flex items-center justify-between gap-4 select-none relative cursor-grab active:cursor-grabbing"
         >
-          <Disc3 className="w-6 h-6 text-white/90" />
-        </div>
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-white truncate hover:underline cursor-pointer">
-            {track.title}
-          </p>
-          <p className="text-xs text-neutral-400 truncate hover:underline cursor-pointer">
-            {track.artist}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onToggleLike}
-          title={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
-          className={`ml-1 p-1.5 rounded-full transition-colors cursor-pointer ${
-            isLiked
-              ? 'text-[var(--accent-color)]'
-              : 'text-neutral-400 hover:text-white'
-          }`}
-        >
-          <Heart className={`w-4 h-4 ${isLiked ? 'fill-[var(--accent-color)]' : ''}`} />
-        </button>
-      </div>
-
-      {/* Center: Transport + Seek */}
-      <div className="flex flex-col items-center justify-center gap-1.5 w-[40%] max-w-xl">
-        <div className="flex items-center gap-4">
-          <button
-            type="button"
-            onClick={onToggleShuffle}
-            title="Shuffle"
-            className={`transition-colors cursor-pointer ${
-              isShuffle ? 'text-[#1DB954]' : 'text-neutral-400 hover:text-white'
-            }`}
-          >
-            <Shuffle className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            title="Previous"
-            className="text-neutral-300 hover:text-white transition-colors cursor-pointer"
-          >
-            <SkipBack className="w-4 h-4 fill-current" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onTogglePlay}
-            title={isPlaying ? 'Pause' : 'Play'}
-            className="w-8 h-8 rounded-full bg-white text-black hover:scale-105 flex items-center justify-center transition-transform cursor-pointer"
-          >
-            {isPlaying ? (
-              <Pause className="w-4 h-4 fill-black" />
-            ) : (
-              <Play className="w-4 h-4 fill-black ml-0.5" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            title="Next"
-            className="text-neutral-300 hover:text-white transition-colors cursor-pointer"
-          >
-            <SkipForward className="w-4 h-4 fill-current" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleRepeat}
-            title="Repeat"
-            className={`transition-colors cursor-pointer ${
-              isRepeat ? 'text-[#1DB954]' : 'text-neutral-400 hover:text-white'
-            }`}
-          >
-            <Repeat className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="w-full flex items-center gap-2">
-          <span className="text-[11px] text-neutral-400 tabular-nums w-8 text-right">
-            {formatTime(progressSec)}
-          </span>
-          <input
-            type="range"
-            min={0}
-            max={track.durationSec || 180}
-            value={progressSec}
-            onChange={(e) => onSeekChange(Number(e.target.value))}
-            aria-label="Seek track"
-            className="flex-1 h-1 accent-[#1DB954] bg-neutral-700 rounded-full cursor-pointer"
-          />
-          <span className="text-[11px] text-neutral-400 tabular-nums w-8">
-            {formatTime(track.durationSec)}
-          </span>
-        </div>
-      </div>
-
-      {/* Right: Utility & Volume Controls */}
-      <div className="flex items-center justify-end gap-2.5 w-[30%] min-w-[200px]">
-        <button
-          type="button"
-          title="Lyrics"
-          className="text-neutral-400 hover:text-white transition-colors cursor-pointer"
-        >
-          <Mic2 className="w-4 h-4" />
-        </button>
-
-        <button
-          type="button"
-          title="Queue"
-          className="text-neutral-400 hover:text-white transition-colors cursor-pointer"
-        >
-          <ListOrdered className="w-4 h-4" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleRightSidebar}
-          title="Toggle Now Playing Sidebar"
-          className={`transition-colors cursor-pointer ${
-            isRightOpen ? 'text-[#1DB954]' : 'text-neutral-400 hover:text-white'
-          }`}
-        >
-          <PanelRight className="w-4 h-4" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleMute}
-          title={isMuted ? 'Unmute' : 'Mute'}
-          className="text-neutral-400 hover:text-white transition-colors cursor-pointer"
-        >
-          {effectiveVolume === 0 ? (
-            <VolumeX className="w-4 h-4" />
-          ) : (
-            <Volume2 className="w-4 h-4" />
+          {pastThreshold && (
+            <div className="absolute inset-0 z-20 bg-red-950/70 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
+              <span className="px-4 py-1.5 rounded-full bg-black/80 border border-red-400/40 text-xs font-bold text-red-200 tracking-wide">
+                Release to stop
+              </span>
+            </div>
           )}
-        </button>
 
-        <input
-          type="range"
-          min={0}
-          max={100}
-          value={effectiveVolume}
-          onChange={(e) => onVolumeChange(Number(e.target.value))}
-          aria-label="Volume"
-          className="w-24 h-1 accent-[#1DB954] bg-neutral-700 rounded-full cursor-pointer"
-        />
+          {/* Left: Active Track Info */}
+          <div className="flex items-center gap-3 w-[30%] min-w-[180px]">
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => setExpandedOpen(true)}
+              className="flex items-center gap-3 min-w-0 text-left group cursor-pointer"
+              title="Open Expanded Player"
+            >
+              <div className="w-14 h-14 shrink-0 rounded-md overflow-hidden bg-gradient-to-br from-emerald-600/80 to-slate-900 flex items-center justify-center">
+                {coverUrl ? (
+                  <img
+                    src={resolveMediaUrl(coverUrl)}
+                    alt={currentTrack.title}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <Disc3 className="w-6 h-6 text-white/90" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-white truncate group-hover:underline">
+                  {currentTrack.title}
+                </p>
+                <p className="text-xs text-neutral-400 truncate">
+                  {currentTrack.artist_name || 'Artist'}
+                </p>
+              </div>
+            </button>
 
-        <button
-          type="button"
-          title="Expand"
-          className="text-neutral-400 hover:text-white transition-colors cursor-pointer"
-        >
-          <Maximize2 className="w-4 h-4" />
-        </button>
-      </div>
-    </footer>
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => onToggleLike(currentTrack)}
+              title={currentTrack.is_liked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+              className={`ml-1 p-1.5 rounded-full transition-colors cursor-pointer ${
+                currentTrack.is_liked
+                  ? 'text-[var(--accent-color)]'
+                  : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              <Heart
+                className={`w-4 h-4 ${
+                  currentTrack.is_liked ? 'fill-[var(--accent-color)]' : ''
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Center: Transport + Seek */}
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="flex flex-col items-center justify-center gap-1.5 w-[40%] max-w-xl"
+          >
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={toggleShuffle}
+                title="Shuffle"
+                className={`transition-colors cursor-pointer ${
+                  isShuffle ? 'text-[var(--accent-color)]' : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                <Shuffle className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={prevTrack}
+                title="Previous"
+                className="text-neutral-300 hover:text-white transition-colors cursor-pointer"
+              >
+                <SkipBack className="w-4 h-4 fill-current" />
+              </button>
+
+              <button
+                type="button"
+                onClick={togglePlay}
+                title={isPlaying ? 'Pause' : 'Play'}
+                className="w-8 h-8 rounded-full bg-white text-black hover:scale-105 flex items-center justify-center transition-transform cursor-pointer"
+              >
+                {isPlaying ? (
+                  <Pause className="w-4 h-4 fill-black" />
+                ) : (
+                  <Play className="w-4 h-4 fill-black ml-0.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={nextTrack}
+                title="Next"
+                className="text-neutral-300 hover:text-white transition-colors cursor-pointer"
+              >
+                <SkipForward className="w-4 h-4 fill-current" />
+              </button>
+
+              <button
+                type="button"
+                onClick={cycleRepeat}
+                title={`Repeat: ${repeatMode}`}
+                className={`transition-colors cursor-pointer ${
+                  repeatMode !== 'off'
+                    ? 'text-[var(--accent-color)]'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                {repeatMode === 'one' ? (
+                  <Repeat1 className="w-4 h-4" />
+                ) : (
+                  <Repeat className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+
+            <div className="w-full flex items-center gap-2">
+              <span className="text-[11px] text-neutral-400 tabular-nums w-8 text-right">
+                {formatTime(currentTime)}
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={Math.max(1, duration || 1)}
+                step={0.1}
+                value={Math.min(currentTime, duration || 1)}
+                onChange={(e) => seek(Number(e.target.value))}
+                aria-label="Seek track"
+                className="flex-1 h-1 accent-[var(--accent-color)] bg-neutral-700 rounded-full cursor-pointer"
+              />
+              <span className="text-[11px] text-neutral-400 tabular-nums w-8">
+                {formatTime(duration)}
+              </span>
+            </div>
+          </div>
+
+          {/* Right: Utility & Volume Controls */}
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="flex items-center justify-end gap-2.5 w-[30%] min-w-[200px]"
+          >
+            <button
+              type="button"
+              onClick={() => setExpandedOpen(true)}
+              title="Lyrics & Waveform"
+              className="text-neutral-400 hover:text-white transition-colors cursor-pointer"
+            >
+              <Mic2 className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setQueueOpen(!isQueueOpen)}
+              title="Queue"
+              className={`transition-colors cursor-pointer ${
+                isQueueOpen ? 'text-[var(--accent-color)]' : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              <ListOrdered className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleRightSidebar}
+              title="Toggle Now Playing Sidebar"
+              className={`transition-colors cursor-pointer ${
+                isRightOpen ? 'text-[var(--accent-color)]' : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              <PanelRight className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleMute}
+              title={isMuted ? 'Unmute' : 'Mute'}
+              className="text-neutral-400 hover:text-white transition-colors cursor-pointer"
+            >
+              {effectiveVolume === 0 ? (
+                <VolumeX className="w-4 h-4" />
+              ) : (
+                <Volume2 className="w-4 h-4" />
+              )}
+            </button>
+
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={effectiveVolume}
+              onChange={(e) => setVolume(Number(e.target.value) / 100)}
+              aria-label="Volume"
+              className="w-24 h-1 accent-[var(--accent-color)] bg-neutral-700 rounded-full cursor-pointer"
+            />
+
+            <button
+              type="button"
+              onClick={() => setExpandedOpen(true)}
+              title="Expand Now Playing"
+              className="text-neutral-400 hover:text-white transition-colors cursor-pointer"
+            >
+              <ChevronUp className="w-4 h-4" />
+            </button>
+          </div>
+        </motion.footer>
+      )}
+    </AnimatePresence>
   );
 }

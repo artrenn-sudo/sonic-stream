@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AudioLines,
   Clock,
   Disc3,
   Heart,
@@ -11,13 +12,14 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { usePlayer } from '../context/PlayerContext';
 import type { Album, Artist, Playlist, RouteView, Track, User } from '../types/music';
 
 interface DetailViewProps {
   route: Extract<RouteView, { type: 'playlist' | 'artist' | 'album' | 'likes' }>;
   currentUser: User | null;
   refreshKey: number;
-  onPlayTrack: (track: Track) => void;
+  onPlayTrack: (track: Track, contextList?: Track[], contextLabel?: string) => void;
   onNavigate: (view: RouteView) => void;
   onLibraryChanged: () => void;
   onRequireAuth: () => void;
@@ -48,6 +50,7 @@ export function DetailView({
   onToggleLike,
   onOpenContextMenu,
 }: DetailViewProps) {
+  const { currentTrack, isPlaying } = usePlayer();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [playlist, setPlaylist] = useState<Playlist | null>(null);
@@ -308,7 +311,7 @@ export function DetailView({
             {tracks.length > 0 && (
               <button
                 type="button"
-                onClick={() => onPlayTrack(tracks[0])}
+                onClick={() => onPlayTrack(tracks[0], tracks, title)}
                 title="Play"
                 className="w-12 h-12 rounded-full text-black flex items-center justify-center hover:scale-105 transition-transform shadow-lg cursor-pointer"
                 style={{ backgroundColor: 'var(--accent-color)' }}
@@ -357,88 +360,105 @@ export function DetailView({
                 </div>
 
                 <div className="divide-y divide-white/5 mt-1">
-                  {tracks.map((track, idx) => (
-                    <div
-                      key={track.id}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        onOpenContextMenu(
-                          track,
-                          e.clientX,
-                          e.clientY,
-                          isOwner && playlist ? playlist.id : undefined
-                        );
-                      }}
-                      className="w-full grid grid-cols-[40px_1fr_1fr_110px] gap-4 px-3 py-2.5 rounded-md hover:bg-white/10 items-center text-left group transition-colors"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onPlayTrack(track)}
-                        className="text-center text-xs text-neutral-400 group-hover:hidden cursor-pointer"
+                  {tracks.map((track, idx) => {
+                    const isActive = currentTrack?.id === track.id;
+                    return (
+                      <div
+                        key={track.id}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          onOpenContextMenu(
+                            track,
+                            e.clientX,
+                            e.clientY,
+                            isOwner && playlist ? playlist.id : undefined
+                          );
+                        }}
+                        className="w-full grid grid-cols-[40px_1fr_1fr_110px] gap-4 px-3 py-2.5 rounded-md hover:bg-white/10 items-center text-left group transition-colors"
                       >
-                        {idx + 1}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onPlayTrack(track)}
-                        className="hidden group-hover:flex justify-center text-white cursor-pointer"
-                      >
-                        <Play className="w-3.5 h-3.5 fill-white" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => onPlayTrack(track)}
-                        className="min-w-0 text-left cursor-pointer"
-                      >
-                        <p className="text-sm font-medium text-white truncate">
-                          {track.title}
-                        </p>
-                        <p className="text-xs text-neutral-400 truncate">
-                          {track.artist_name || artist?.name || 'Artist'}
-                        </p>
-                      </button>
-
-                      <span className="text-xs text-neutral-400 truncate">
-                        {track.album_title || album?.title || 'Single'}
-                      </span>
-
-                      <div className="flex items-center justify-end gap-2">
                         <button
                           type="button"
-                          onClick={() => onToggleLike(track)}
-                          title={track.is_liked ? 'Unlike' : 'Like'}
-                          className="p-1 text-neutral-400 hover:text-white cursor-pointer"
+                          onClick={() => onPlayTrack(track, tracks, title)}
+                          className="text-center text-xs group-hover:hidden cursor-pointer flex items-center justify-center"
+                          style={{
+                            color: isActive ? 'var(--accent-color)' : undefined,
+                          }}
                         >
-                          <Heart
-                            className={`w-3.5 h-3.5 ${
-                              track.is_liked
-                                ? 'fill-[var(--accent-color)] text-[var(--accent-color)]'
-                                : ''
-                            }`}
-                          />
+                          {isActive && isPlaying ? (
+                            <AudioLines className="w-4 h-4 animate-pulse" />
+                          ) : (
+                            <span className={isActive ? 'font-bold' : 'text-neutral-400'}>
+                              {idx + 1}
+                            </span>
+                          )}
                         </button>
-                        <span className="text-xs text-neutral-400 tabular-nums w-9 text-right">
-                          {formatDuration(track.duration_sec)}
+                        <button
+                          type="button"
+                          onClick={() => onPlayTrack(track, tracks, title)}
+                          className="hidden group-hover:flex justify-center text-white cursor-pointer"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-white" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => onPlayTrack(track, tracks, title)}
+                          className="min-w-0 text-left cursor-pointer"
+                        >
+                          <p
+                            className="text-sm font-medium truncate"
+                            style={{
+                              color: isActive ? 'var(--accent-color)' : '#ffffff',
+                            }}
+                          >
+                            {track.title}
+                          </p>
+                          <p className="text-xs text-neutral-400 truncate">
+                            {track.artist_name || artist?.name || 'Artist'}
+                          </p>
+                        </button>
+
+                        <span className="text-xs text-neutral-400 truncate">
+                          {track.album_title || album?.title || 'Single'}
                         </span>
-                        <button
-                          type="button"
-                          onClick={(e) =>
-                            onOpenContextMenu(
-                              track,
-                              e.clientX,
-                              e.clientY,
-                              isOwner && playlist ? playlist.id : undefined
-                            )
-                          }
-                          title="More options"
-                          className="p-1 text-neutral-400 hover:text-white cursor-pointer"
-                        >
-                          <MoreHorizontal className="w-4 h-4" />
-                        </button>
+
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onToggleLike(track)}
+                            title={track.is_liked ? 'Unlike' : 'Like'}
+                            className="p-1 text-neutral-400 hover:text-white cursor-pointer"
+                          >
+                            <Heart
+                              className={`w-3.5 h-3.5 ${
+                                track.is_liked
+                                  ? 'fill-[var(--accent-color)] text-[var(--accent-color)]'
+                                  : ''
+                              }`}
+                            />
+                          </button>
+                          <span className="text-xs text-neutral-400 tabular-nums w-9 text-right">
+                            {formatDuration(track.duration_sec)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) =>
+                              onOpenContextMenu(
+                                track,
+                                e.clientX,
+                                e.clientY,
+                                isOwner && playlist ? playlist.id : undefined
+                              )
+                            }
+                            title="More options"
+                            className="p-1 text-neutral-400 hover:text-white cursor-pointer"
+                          >
+                            <MoreHorizontal className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}

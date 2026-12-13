@@ -459,6 +459,7 @@ export function App() {
             onPlayTrack={playTrack}
             onToggleLike={handleToggleLikeTrack}
             onOpenContextMenu={(track, x, y) => setContextMenu({ track, x, y })}
+            onLibraryChanged={loadHome}
           />
         ) : currentView.type === 'lyrics' ? (
           <LyricsView />

@@ -59,6 +59,15 @@ export interface SearchResponse {
   playlists: Playlist[];
 }
 
+export interface DiscoverResult {
+  videoId: string;
+  title: string;
+  artist: string;
+  duration_sec: number;
+  thumbnail: string;
+  url: string;
+}
+
 export interface HomeResponse {
   playlists: Playlist[];
   artists: Artist[];

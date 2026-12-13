@@ -1,6 +1,7 @@
 import type {
   AlbumDetailResponse,
   ArtistDetailResponse,
+  DiscoverResult,
   HomeResponse,
   Playlist,
   PlaylistDetailResponse,
@@ -155,4 +156,21 @@ export const api = {
     }),
 
   getDownloadUrl: (trackId: number) => `${API_BASE}/api/tracks/${trackId}/download`,
+
+  discoverSearch: (query: string, limit = 8) =>
+    request<{ results: DiscoverResult[] }>(
+      `/api/discover/search?q=${encodeURIComponent(query)}&limit=${limit}`
+    ),
+
+  discoverImport: (item: {
+    videoId: string;
+    title: string;
+    artist: string;
+    duration_sec: number;
+    thumbnail: string;
+  }) =>
+    request<{ track: Track; cached: boolean }>('/api/discover/import', {
+      method: 'POST',
+      body: JSON.stringify(item),
+    }),
 };

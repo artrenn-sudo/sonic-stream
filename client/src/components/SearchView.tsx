@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react';
 import {
   AudioLines,
   Disc3,
+  Globe,
   Heart,
   History,
   ListMusic,
+  Loader2,
   Mic2,
   MoreHorizontal,
   Play,
@@ -12,7 +14,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { usePlayer } from '../context/PlayerContext';
-import type { RouteView, SearchResponse, Track } from '../types/music';
+import type { DiscoverResult, RouteView, SearchResponse, Track } from '../types/music';
 
 interface SearchViewProps {
   query: string;
@@ -23,9 +25,10 @@ interface SearchViewProps {
   onPlayTrack: (track: Track, contextList?: Track[], contextLabel?: string) => void;
   onToggleLike: (track: Track) => void;
   onOpenContextMenu: (track: Track, x: number, y: number) => void;
+  onLibraryChanged: () => void;
 }
 
-type SearchTab = 'All' | 'Tracks' | 'Artists' | 'Albums' | 'Playlists';
+type SearchTab = 'All' | 'Tracks' | 'Artists' | 'Albums' | 'Playlists' | 'Online (YouTube)';
 
 const BROWSE_GENRES = [
   { name: 'Chillwave', gradient: 'from-emerald-600 to-teal-900' },
@@ -52,6 +55,7 @@ export function SearchView({
   onPlayTrack,
   onToggleLike,
   onOpenContextMenu,
+  onLibraryChanged,
 }: SearchViewProps) {
   const { currentTrack, isPlaying } = usePlayer();
   const [activeTab, setActiveTab] = useState<SearchTab>('All');
@@ -62,12 +66,18 @@ export function SearchView({
     albums: [],
     playlists: [],
   });
+  const [onlineLoading, setOnlineLoading] = useState(false);
+  const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [onlineResults, setOnlineResults] = useState<DiscoverResult[]>([]);
+  const [importingVideoId, setImportingVideoId] = useState<string | null>(null);
 
   const trimmed = query.trim();
 
   useEffect(() => {
     if (!trimmed) {
       setResults({ tracks: [], artists: [], albums: [], playlists: [] });
+      setOnlineResults([]);
+      setOnlineError(null);
       return;
     }
 
@@ -85,10 +95,48 @@ export function SearchView({
         if (active) setLoading(false);
       });
 
+    setOnlineLoading(true);
+    setOnlineError(null);
+    api
+      .discoverSearch(trimmed, 8)
+      .then((data) => {
+        if (active) setOnlineResults(data.results || []);
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setOnlineResults([]);
+          setOnlineError(err instanceof Error ? err.message : 'Online search failed');
+        }
+      })
+      .finally(() => {
+        if (active) setOnlineLoading(false);
+      });
+
     return () => {
       active = false;
     };
   }, [trimmed]);
+
+  const handleImportAndPlay = async (item: DiscoverResult) => {
+    if (importingVideoId) return;
+    setImportingVideoId(item.videoId);
+    setOnlineError(null);
+    try {
+      const { track } = await api.discoverImport({
+        videoId: item.videoId,
+        title: item.title,
+        artist: item.artist,
+        duration_sec: item.duration_sec,
+        thumbnail: item.thumbnail,
+      });
+      onPlayTrack(track, [track], 'YouTube Discover');
+      onLibraryChanged();
+    } catch (err: unknown) {
+      setOnlineError(err instanceof Error ? err.message : 'Failed to cache online track');
+    } finally {
+      setImportingVideoId(null);
+    }
+  };
 
   if (!trimmed) {
     return (
@@ -150,13 +198,15 @@ export function SearchView({
     results.tracks.length > 0 ||
     results.artists.length > 0 ||
     results.albums.length > 0 ||
-    results.playlists.length > 0;
+    results.playlists.length > 0 ||
+    onlineResults.length > 0 ||
+    onlineLoading;
 
   return (
     <main className="flex-1 min-w-0 bg-[#10141F]/80 backdrop-blur-md border border-white/[0.07] rounded-2xl overflow-y-auto dark-scrollbar p-6 space-y-6">
       {/* Filter Tabs */}
       <div className="flex items-center gap-2 flex-wrap select-none">
-        {(['All', 'Tracks', 'Artists', 'Albums', 'Playlists'] as const).map((tab) => {
+        {(['All', 'Tracks', 'Artists', 'Albums', 'Playlists', 'Online (YouTube)'] as const).map((tab) => {
           const active = activeTab === tab;
           return (
             <button
@@ -448,6 +498,91 @@ export function SearchView({
                   </button>
                 ))}
               </div>
+            </section>
+          )}
+
+          {/* Online (YouTube) Results */}
+          {(activeTab === 'All' || activeTab === 'Online (YouTube)') && (
+            <section>
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <Globe className="w-4 h-4" style={{ color: 'var(--accent-color)' }} />
+                  <span>Online Results (YouTube)</span>
+                </h2>
+              </div>
+
+              {onlineLoading ? (
+                <div className="space-y-2 animate-pulse">
+                  {Array.from({ length: 4 }).map((_, idx) => (
+                    <div key={idx} className="h-14 rounded-lg bg-white/5" />
+                  ))}
+                </div>
+              ) : onlineError ? (
+                <div className="rounded-xl bg-red-500/10 border border-red-500/25 px-4 py-3 text-xs text-red-300">
+                  {onlineError}
+                </div>
+              ) : onlineResults.length === 0 ? (
+                <p className="text-xs text-neutral-400">
+                  No online results found for &ldquo;{trimmed}&rdquo;.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {onlineResults.map((item) => {
+                    const isImporting = importingVideoId === item.videoId;
+                    return (
+                      <div
+                        key={item.videoId}
+                        className="px-3 py-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.04] flex items-center gap-3 transition-colors"
+                      >
+                        <div className="w-11 h-11 rounded-lg overflow-hidden bg-[#181818] shrink-0 flex items-center justify-center">
+                          {item.thumbnail ? (
+                            <img
+                              src={item.thumbnail}
+                              alt={item.title}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Globe className="w-5 h-5 text-neutral-400" />
+                          )}
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium text-white truncate">
+                            {item.title}
+                          </p>
+                          <p className="text-xs text-neutral-400 truncate">
+                            {item.artist}
+                          </p>
+                        </div>
+
+                        <span className="text-xs font-mono text-neutral-400 tabular-nums w-12 text-right">
+                          {formatDuration(item.duration_sec)}
+                        </span>
+
+                        <button
+                          type="button"
+                          disabled={Boolean(importingVideoId)}
+                          onClick={() => handleImportAndPlay(item)}
+                          className="h-8 px-3.5 rounded-full text-xs font-bold text-black flex items-center gap-1.5 hover:opacity-90 disabled:opacity-60 transition-opacity cursor-pointer shrink-0"
+                          style={{ backgroundColor: 'var(--accent-color)' }}
+                        >
+                          {isImporting ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>Downloading...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Play className="w-3.5 h-3.5 fill-black" />
+                              <span>Play</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </section>
           )}
         </div>

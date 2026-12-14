@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDownCircle,
   AudioLines,
+  CheckCircle2,
   Clock,
   Disc3,
   Heart,
@@ -11,6 +13,7 @@ import {
   Play,
   Shuffle,
   SlidersVertical,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { api, resolveMediaUrl } from '../api/client';
@@ -42,6 +45,30 @@ function formatDuration(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
+function estimateTrackBpm(track: Track): number {
+  const g = (track.genre || '').toLowerCase();
+  let base = 118;
+  if (g.includes('edm') || g.includes('dance') || g.includes('electronic')) base = 126;
+  else if (g.includes('hip') || g.includes('rap') || g.includes('r&b')) base = 96;
+  else if (g.includes('chill') || g.includes('lo-fi') || g.includes('ambient')) base = 86;
+  else if (g.includes('rock') || g.includes('pop') || g.includes('k-pop')) base = 122;
+
+  let hash = 0;
+  const seed = `${track.title}:${track.artist_name || ''}`;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+  }
+  const offset = (Math.abs(hash) % 19) - 9;
+  return Math.max(76, Math.min(148, base + offset));
+}
+
+function isTrackReadyOnDisk(track: Track): boolean {
+  if (track.is_cached) return true;
+  if (!track.file_url || track.id <= 0) return false;
+  if (track.is_preview === 1 || track.file_url.includes('itunes_')) return false;
+  return true;
+}
+
 export function DetailView({
   route,
   currentUser,
@@ -62,6 +89,7 @@ export function DetailView({
     isMixingEnabled,
     setMixingEnabled,
     loadingSpotifyId,
+    syncCachedTrack,
   } = usePlayer();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -76,11 +104,19 @@ export function DetailView({
   const [editDesc, setEditDesc] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
+  const [albumDownloading, setAlbumDownloading] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
+
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError(null);
     setIsEditing(false);
+    setAlbumDownloading(false);
+    setDownloadProgress(null);
 
     async function load() {
       try {
@@ -143,6 +179,80 @@ export function DetailView({
     playlist !== null &&
     currentUser !== null &&
     playlist.user_id === currentUser.id;
+
+  const allAlbumCached = useMemo(() => {
+    if (route.type !== 'album' || tracks.length === 0) return false;
+    return tracks.every((t) => isTrackReadyOnDisk(t));
+  }, [route.type, tracks]);
+
+  const handleDownloadEntireAlbum = async () => {
+    if (route.type !== 'album' || !album || albumDownloading || allAlbumCached) return;
+    const uncached = tracks.filter((t) => !isTrackReadyOnDisk(t));
+    if (uncached.length === 0) return;
+
+    setAlbumDownloading(true);
+    let completed = tracks.length - uncached.length;
+    setDownloadProgress({ done: completed, total: tracks.length });
+
+    let cursor = 0;
+    const concurrency = 2;
+
+    const worker = async () => {
+      while (cursor < uncached.length) {
+        const target = uncached[cursor++];
+        if (!target) break;
+        try {
+          let resolved: Track | null = null;
+          if (target.id > 0 && target.file_url) {
+            const upg = await api.upgradeTrackFull(target.id);
+            resolved = { ...upg.track, is_cached: true };
+          } else {
+            const res = await api.playSpotifyTrack({
+              spotify_id: target.spotify_id || '',
+              title: target.title,
+              artist_name: target.artist_name || artist?.name || album.artist_name || 'Artist',
+              artist_spotify_id: '',
+              album_title: album.title,
+              album_spotify_id: '',
+              cover_url: target.cover_url || album.cover_url || '',
+              duration_sec: target.duration_sec || 0,
+              album_id: album.id,
+            });
+            resolved = { ...res.track, is_cached: true };
+          }
+
+          if (resolved) {
+            const savedTrack = resolved;
+            setTracks((prev) =>
+              prev.map((row) =>
+                row.id === target.id ||
+                (Boolean(target.spotify_id) && row.spotify_id === target.spotify_id)
+                  ? savedTrack
+                  : row
+              )
+            );
+            syncCachedTrack(savedTrack, target.spotify_id);
+          }
+        } catch {
+          // Continue caching remaining album tracks cleanly.
+        } finally {
+          completed += 1;
+          setDownloadProgress({
+            done: Math.min(completed, tracks.length),
+            total: tracks.length,
+          });
+        }
+      }
+    };
+
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, uncached.length) }, () => worker())
+    );
+
+    setAlbumDownloading(false);
+    setDownloadProgress(null);
+    onLibraryChanged();
+  };
 
   const handleSavePlaylist = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -224,6 +334,11 @@ export function DetailView({
       tracks.length === 1 ? '' : 's'
     }`;
   }
+
+  const showMixMode = route.type === 'playlist' && isMixingEnabled;
+  const gridColsClass = showMixMode
+    ? 'grid-cols-[40px_1.4fr_1fr_64px_110px]'
+    : 'grid-cols-[40px_1.4fr_1fr_110px]';
 
   return (
     <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar">
@@ -341,46 +456,103 @@ export function DetailView({
           </div>
 
           {/* Action Bar */}
-          <div className="px-6 py-4 flex items-center gap-3 flex-wrap">
+          <div className="px-6 py-4 flex items-center gap-3.5 flex-wrap">
             {tracks.length > 0 && (
               <button
                 type="button"
                 onClick={() => onPlayTrack(tracks[0], tracks, title)}
                 title="Play"
-                className="w-12 h-12 rounded-full text-black flex items-center justify-center hover:scale-105 transition-transform shadow-lg cursor-pointer"
+                className={`w-12 h-12 rounded-full text-black flex items-center justify-center hover:scale-105 transition-all cursor-pointer ${
+                  showMixMode
+                    ? 'ring-4 ring-[#1DB954]/35 shadow-[0_0_24px_rgba(29,185,84,0.5)]'
+                    : 'shadow-lg'
+                }`}
                 style={{ backgroundColor: 'var(--accent-color)' }}
               >
                 <Play className="w-5 h-5 fill-black ml-0.5" />
               </button>
             )}
 
-            {route.type === 'playlist' && (
-              <>
+            {(route.type === 'playlist' || route.type === 'album') && tracks.length > 0 && (
+              <div className="relative flex flex-col items-center">
                 <button
                   type="button"
                   onClick={toggleShuffle}
                   title="Shuffle"
                   className={`w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer ${
-                    isShuffle ? 'text-[var(--accent-color)]' : 'text-neutral-300 hover:text-white'
+                    isShuffle ? 'text-[#1DB954]' : 'text-neutral-300 hover:text-white'
                   }`}
                 >
                   <Shuffle className="w-4 h-4" />
                 </button>
+                {isShuffle && (
+                  <span className="w-1 h-1 rounded-full bg-[#1DB954] mt-1" />
+                )}
+              </div>
+            )}
 
+            {route.type === 'playlist' && (
+              <div className="relative flex flex-col items-center">
                 <button
                   type="button"
                   onClick={() => setMixingEnabled(!isMixingEnabled)}
-                  title={isMixingEnabled ? 'Turn off mixing' : 'Turn on mixing'}
-                  className={`px-3.5 h-9 rounded-full border flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  title={
                     isMixingEnabled
-                      ? 'bg-[var(--accent-color)]/15 border-[var(--accent-color)] text-[var(--accent-color)]'
+                      ? 'Turn off Dual-Deck Mixing'
+                      : 'Turn on Dual-Deck Mixing (6s crossfade)'
+                  }
+                  className={`px-3.5 h-9 rounded-full border flex items-center gap-1.5 text-xs font-bold transition-all cursor-pointer ${
+                    isMixingEnabled
+                      ? 'bg-[#1DB954]/15 border-[#1DB954]/50 text-[#1DB954]'
                       : 'bg-white/10 border-transparent text-neutral-200 hover:bg-white/20'
                   }`}
                 >
                   <SlidersVertical className="w-3.5 h-3.5" />
                   <span>Mix</span>
                 </button>
-              </>
+                {isMixingEnabled && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#1DB954] mt-1 shadow-[0_0_8px_#1DB954]" />
+                )}
+              </div>
+            )}
+
+            {route.type === 'album' && tracks.length > 0 && (
+              <button
+                type="button"
+                disabled={albumDownloading || allAlbumCached}
+                onClick={handleDownloadEntireAlbum}
+                title={
+                  allAlbumCached
+                    ? 'Album downloaded for gapless playback'
+                    : 'Download entire album'
+                }
+                className={`h-9 px-3.5 rounded-full flex items-center gap-1.5 text-xs font-bold transition-all cursor-pointer ${
+                  allAlbumCached
+                    ? 'bg-[#1DB954]/15 text-[#1DB954]'
+                    : albumDownloading
+                      ? 'bg-white/15 text-white'
+                      : 'bg-white/10 hover:bg-white/20 text-neutral-200 hover:text-white'
+                }`}
+              >
+                {albumDownloading && downloadProgress ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin text-[#1DB954]" />
+                    <span>
+                      Downloading {downloadProgress.done}/{downloadProgress.total}...
+                    </span>
+                  </>
+                ) : allAlbumCached ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4 text-[#1DB954]" />
+                    <span>Downloaded</span>
+                  </>
+                ) : (
+                  <>
+                    <ArrowDownCircle className="w-4 h-4" />
+                    <span>Download Album</span>
+                  </>
+                )}
+              </button>
             )}
 
             {isOwner && !isEditing && (
@@ -413,16 +585,19 @@ export function DetailView({
               </div>
             ) : (
               <div className="w-full">
-                <div className="grid grid-cols-[40px_1fr_1fr_110px] gap-4 px-3 py-2 border-b border-white/10 text-xs font-medium text-neutral-400 uppercase tracking-wider">
+                <div
+                  className={`grid ${gridColsClass} gap-4 px-3 py-2 border-b border-white/10 text-xs font-medium text-neutral-400 uppercase tracking-wider`}
+                >
                   <span className="text-center">#</span>
                   <span>Title</span>
                   <span>Album</span>
+                  {showMixMode && <span className="text-right">BPM</span>}
                   <span className="flex justify-end pr-2">
                     <Clock className="w-4 h-4" />
                   </span>
                 </div>
 
-                <div className="mt-1 space-y-0.5">
+                <div className="mt-1">
                   {tracks.map((track, idx) => {
                     const isRowLoading =
                       Boolean(track.spotify_id) && loadingSpotifyId === track.spotify_id;
@@ -430,8 +605,10 @@ export function DetailView({
                       currentTrack?.id === track.id ||
                       (Boolean(track.spotify_id) &&
                         currentTrack?.spotify_id === track.spotify_id);
-                    const showAutoMixPill =
-                      route.type === 'playlist' && isMixingEnabled && idx < tracks.length - 1;
+                    const isCached = isTrackReadyOnDisk(track);
+                    const showAutoMixPill = showMixMode && idx < tracks.length - 1;
+                    const trackCover = track.cover_url || album?.cover_url || '';
+
                     return (
                       <div key={`${track.id}-${track.spotify_id || idx}`}>
                         <div
@@ -445,7 +622,7 @@ export function DetailView({
                               isOwner && playlist ? playlist.id : undefined
                             );
                           }}
-                          className="w-full grid grid-cols-[40px_1fr_1fr_110px] gap-4 px-3 py-2 rounded-md hover:bg-white/[0.08] items-center text-left group transition-colors"
+                          className={`w-full grid ${gridColsClass} gap-4 px-3 py-2 rounded-md hover:bg-white/[0.08] items-center text-left group transition-colors`}
                         >
                           <button
                             type="button"
@@ -489,30 +666,57 @@ export function DetailView({
                           <button
                             type="button"
                             onClick={() => onPlayTrack(track, tracks, title)}
-                            className="min-w-0 text-left cursor-pointer"
+                            className="min-w-0 flex items-center gap-3 text-left cursor-pointer"
                           >
-                            <p
-                              className="text-sm font-medium truncate"
-                              style={{
-                                color: isActive ? 'var(--accent-color)' : '#ffffff',
-                              }}
-                            >
-                              {track.title}
-                            </p>
-                            <p className="text-xs text-neutral-400 truncate">
-                              {isRowLoading ? (
-                                <span style={{ color: 'var(--accent-color)' }}>
-                                  Loading full track...
+                            {route.type !== 'album' && (
+                              <div className="w-10 h-10 rounded overflow-hidden bg-[#282828] shrink-0 flex items-center justify-center">
+                                {trackCover ? (
+                                  <img
+                                    src={resolveMediaUrl(trackCover)}
+                                    alt={track.title}
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <Disc3 className="w-4 h-4 text-neutral-400" />
+                                )}
+                              </div>
+                            )}
+
+                            <div className="min-w-0 flex-1">
+                              <p
+                                className="text-sm font-medium truncate"
+                                style={{
+                                  color: isActive ? 'var(--accent-color)' : '#ffffff',
+                                }}
+                              >
+                                {track.title}
+                              </p>
+                              <div className="flex items-center gap-1.5 text-xs text-neutral-400 truncate">
+                                {route.type === 'album' && isCached && (
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-[#1DB954] shrink-0" />
+                                )}
+                                <span className="truncate">
+                                  {isRowLoading ? (
+                                    <span style={{ color: 'var(--accent-color)' }}>
+                                      Loading full track...
+                                    </span>
+                                  ) : (
+                                    track.artist_name || artist?.name || 'Artist'
+                                  )}
                                 </span>
-                              ) : (
-                                track.artist_name || artist?.name || 'Artist'
-                              )}
-                            </p>
+                              </div>
+                            </div>
                           </button>
 
                           <span className="text-xs text-neutral-400 truncate">
                             {track.album_title || album?.title || 'Single'}
                           </span>
+
+                          {showMixMode && (
+                            <span className="text-xs font-mono text-neutral-300 tabular-nums text-right">
+                              {estimateTrackBpm(track)}
+                            </span>
+                          )}
 
                           <div className="flex items-center justify-end gap-2">
                             <button
@@ -554,16 +758,17 @@ export function DetailView({
                           </div>
                         </div>
 
+                        {/* Spotify-style Vertical Connector + Compact Green ✦ Auto Pill aligned under Track Thumbnail/Title */}
                         {showAutoMixPill && (
-                          <div className="flex items-center gap-2 px-12 py-0.5">
-                            <div className="h-px flex-1 bg-white/[0.06]" />
-                            <span
-                              className="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-white/10 bg-[#181818]"
-                              style={{ color: 'var(--accent-color)' }}
-                            >
-                              Auto
-                            </span>
-                            <div className="h-px flex-1 bg-white/[0.06]" />
+                          <div className="pl-[80px] py-0.5 flex items-center">
+                            <div className="flex flex-col items-center">
+                              <div className="w-px h-2 bg-[#1DB954]/45" />
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#1DB954]/15 text-[#1DB954] border border-[#1DB954]/35">
+                                <Sparkles className="w-2.5 h-2.5" />
+                                <span>Auto</span>
+                              </span>
+                              <div className="w-px h-2 bg-[#1DB954]/45" />
+                            </div>
                           </div>
                         )}
                       </div>
@@ -573,11 +778,13 @@ export function DetailView({
               </div>
             )}
 
-            {/* Artist Discography */}
+            {/* Artist Full Discography */}
             {route.type === 'artist' && artistAlbums.length > 0 && (
               <section className="mt-8">
-                <h2 className="text-xl font-bold text-white mb-3">Discography</h2>
-                <div className="flex gap-2 overflow-x-auto dark-scrollbar pb-2 -mx-2 px-2">
+                <h2 className="text-xl font-bold text-white mb-3">
+                  Discography ({artistAlbums.length})
+                </h2>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
                   {artistAlbums.map((al) => (
                     <button
                       key={`${al.id}-${al.spotify_id || al.title}`}
@@ -589,7 +796,7 @@ export function DetailView({
                           onNavigate({ type: 'spotify-album', spotifyId: al.spotify_id });
                         }
                       }}
-                      className="w-44 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] text-left transition-colors cursor-pointer group"
+                      className="p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] text-left transition-colors cursor-pointer group"
                     >
                       <div className="w-full aspect-square rounded-md overflow-hidden bg-gradient-to-br from-neutral-700 to-neutral-900 flex items-center justify-center mb-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.5)]">
                         {al.cover_url ? (
@@ -604,7 +811,7 @@ export function DetailView({
                       </div>
                       <p className="text-sm font-bold text-white truncate">{al.title}</p>
                       <p className="text-xs text-[#a7a7a7] mt-0.5">
-                        {al.release_year || 'Album'}
+                        {al.release_year || 'Release'}
                       </p>
                     </button>
                   ))}

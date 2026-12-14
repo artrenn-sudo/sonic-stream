@@ -56,6 +56,7 @@ export interface Track {
   artist_name?: string;
   album_title?: string;
   is_liked?: boolean;
+  is_cached?: boolean;
 }
 
 export interface SearchResponse {
@@ -102,6 +103,9 @@ export interface SpotifyTrackItem {
   album_spotify_id: string;
   cover_url: string;
   duration_sec: number;
+  is_cached?: boolean;
+  local_track_id?: number;
+  file_url?: string;
 }
 
 export interface SpotifySearchResponse {

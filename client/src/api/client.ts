@@ -189,7 +189,7 @@ export const api = {
       `/api/spotify/albums/${encodeURIComponent(spotifyId)}`
     ),
 
-  playSpotifyTrack: (item: SpotifyTrackItem) =>
+  playSpotifyTrack: (item: SpotifyTrackItem & { album_id?: number }) =>
     request<{ track: Track; cached: boolean }>('/api/spotify/play', {
       method: 'POST',
       body: JSON.stringify(item),

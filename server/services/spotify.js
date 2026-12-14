@@ -42,6 +42,9 @@ let cachedToken = null;
 let tokenExpiresAt = 0;
 let inFlightToken = null;
 
+const artistProfileCache = new Map();
+const ARTIST_CACHE_TTL_MS = 10 * 60 * 1000;
+
 function getCredentials() {
   loadServerEnv();
   const clientId = (process.env.SPOTIFY_CLIENT_ID || '').trim();
@@ -76,6 +79,7 @@ async function getAccessToken() {
     .then(async (res) => {
       if (!res.ok) {
         const text = await res.text().catch(() => '');
+        console.error(`[Spotify Auth ${res.status}] ${text}`);
         throw new Error(`Spotify token error (${res.status}): ${text}`);
       }
       const data = await res.json();
@@ -105,7 +109,11 @@ async function spotifyGet(endpointPath) {
   }
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`Spotify API ${res.status}: ${text}`);
+    console.error(`[Spotify API ${res.status}] GET ${endpointPath} -> ${text}`);
+    const err = new Error(`Spotify API ${res.status}: ${text}`);
+    err.status = res.status;
+    err.body = text;
+    throw err;
   }
   return res.json();
 }
@@ -156,14 +164,23 @@ function mapSpotifyArtist(item) {
   };
 }
 
+function normalizeName(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/\s*[-–—]\s*(the\s+\d+\w*\s+(mini\s+)?album|single|ep).*$/i, '')
+    .replace(/\s*\((deluxe|remastered|special|expanded)[^)]*\)/gi, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
 async function searchSpotify(query, limit = 8) {
   const { configured } = getCredentials();
   if (!configured) {
     return { configured: false, artists: [], albums: [], tracks: [] };
   }
-  const safeLimit = Math.max(1, Math.min(20, Number(limit) || 8));
+  const safeLimit = Math.max(1, Math.min(10, Number(limit) || 8));
   const data = await spotifyGet(
-    `/search?q=${encodeURIComponent(query)}&type=artist,album,track&limit=${safeLimit}`
+    `/search?q=${encodeURIComponent(query)}&type=artist,album,track&market=US&limit=${safeLimit}`
   );
 
   return {
@@ -174,27 +191,141 @@ async function searchSpotify(query, limit = 8) {
   };
 }
 
-async function getSpotifyArtistProfile(spotifyId) {
-  const [artistRaw, topRaw, albumsRaw] = await Promise.all([
-    spotifyGet(`/artists/${encodeURIComponent(spotifyId)}`),
-    spotifyGet(`/artists/${encodeURIComponent(spotifyId)}/top-tracks?market=US`),
+async function fetchFallbackTopTracks(artistName, spotifyId) {
+  if (!artistName) return [];
+  const queries = [`artist:"${artistName}"`, artistName];
+
+  for (const q of queries) {
+    try {
+      const pages = await Promise.allSettled([
+        spotifyGet(`/search?q=${encodeURIComponent(q)}&type=track&market=US&limit=10&offset=0`),
+        spotifyGet(`/search?q=${encodeURIComponent(q)}&type=track&market=US&limit=10&offset=10`),
+      ]);
+      const rawItems = [];
+      for (const p of pages) {
+        if (p.status === 'fulfilled' && Array.isArray(p.value.tracks?.items)) {
+          rawItems.push(...p.value.tracks.items);
+        }
+      }
+      if (rawItems.length === 0) continue;
+
+      const normTarget = normalizeName(artistName);
+      const matching = rawItems.filter((item) => {
+        if (!Array.isArray(item.artists)) return false;
+        return item.artists.some(
+          (a) =>
+            (spotifyId && a.id === spotifyId) ||
+            normalizeName(a.name) === normTarget
+        );
+      });
+
+      const chosen = matching.length > 0 ? matching : rawItems;
+      const seen = new Set();
+      const deduped = [];
+      for (const item of chosen) {
+        const mapped = mapSpotifyTrack(item);
+        const key = normalizeName(mapped.title);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        deduped.push(mapped);
+        if (deduped.length >= 10) break;
+      }
+      if (deduped.length > 0) return deduped;
+    } catch {
+      // Try next fallback query.
+    }
+  }
+
+  return [];
+}
+
+async function fetchArtistDiscographyPages(spotifyId, artistName) {
+  const rawAlbums = [];
+  const firstPageResult = await Promise.allSettled([
     spotifyGet(
       `/artists/${encodeURIComponent(
         spotifyId
-      )}/albums?include_groups=album,single&market=US&limit=50`
+      )}/albums?include_groups=album,single&market=US&limit=10&offset=0`
     ),
   ]);
 
-  const artist = mapSpotifyArtist(artistRaw);
-  const topTracks = (topRaw.tracks || []).map((t) => mapSpotifyTrack(t));
+  if (firstPageResult[0].status === 'fulfilled') {
+    const page0 = firstPageResult[0].value;
+    if (Array.isArray(page0.items)) {
+      rawAlbums.push(...page0.items);
+    }
+    const total = Math.min(50, Number(page0.total) || rawAlbums.length);
+    const offsets = [];
+    for (let offset = 10; offset < total; offset += 10) {
+      offsets.push(offset);
+    }
+    if (offsets.length > 0) {
+      const morePages = await Promise.allSettled(
+        offsets.map((offset) =>
+          spotifyGet(
+            `/artists/${encodeURIComponent(
+              spotifyId
+            )}/albums?include_groups=album,single&market=US&limit=10&offset=${offset}`
+          )
+        )
+      );
+      for (const res of morePages) {
+        if (res.status === 'fulfilled' && Array.isArray(res.value.items)) {
+          rawAlbums.push(...res.value.items);
+        }
+      }
+    }
+  } else if (artistName) {
+    try {
+      const fallback = await spotifyGet(
+        `/search?q=${encodeURIComponent(`artist:"${artistName}"`)}&type=album&market=US&limit=10`
+      );
+      if (Array.isArray(fallback.albums?.items)) {
+        rawAlbums.push(...fallback.albums.items);
+      }
+    } catch {
+      // Return empty discography gracefully if search fallback also fails.
+    }
+  }
+
+  return rawAlbums;
+}
+
+async function getSpotifyArtistProfile(spotifyId) {
+  const cleanId = String(spotifyId || '').trim();
+  const cached = artistProfileCache.get(cleanId);
+  if (cached && Date.now() - cached.timestamp < ARTIST_CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  const [artistResult, topResult] = await Promise.allSettled([
+    spotifyGet(`/artists/${encodeURIComponent(cleanId)}`),
+    spotifyGet(`/artists/${encodeURIComponent(cleanId)}/top-tracks?market=US`),
+  ]);
+
+  if (artistResult.status === 'rejected') {
+    throw artistResult.reason;
+  }
+
+  const artist = mapSpotifyArtist(artistResult.value);
+
+  let topTracks = [];
+  if (topResult.status === 'fulfilled' && Array.isArray(topResult.value.tracks)) {
+    topTracks = topResult.value.tracks.map((t) => mapSpotifyTrack(t));
+  }
+  if (topTracks.length === 0) {
+    topTracks = await fetchFallbackTopTracks(artist.name, cleanId);
+  }
+
+  const rawAlbums = await fetchArtistDiscographyPages(cleanId, artist.name);
 
   const seenTitles = new Set();
   const albums = [];
   const singles = [];
 
-  for (const rawAlbum of albumsRaw.items || []) {
+  for (const rawAlbum of rawAlbums) {
     const mapped = mapSpotifyAlbum(rawAlbum);
-    const dedupeKey = `${mapped.title.toLowerCase()}::${mapped.album_group}`;
+    const dedupeKey = `${normalizeName(mapped.title)}::${mapped.album_group}`;
     if (seenTitles.has(dedupeKey)) continue;
     seenTitles.add(dedupeKey);
 
@@ -205,7 +336,9 @@ async function getSpotifyArtistProfile(spotifyId) {
     }
   }
 
-  return { artist, topTracks, albums, singles };
+  const profileData = { artist, topTracks, albums, singles };
+  artistProfileCache.set(cleanId, { timestamp: Date.now(), data: profileData });
+  return profileData;
 }
 
 async function getSpotifyAlbumDetail(spotifyId) {
@@ -215,22 +348,13 @@ async function getSpotifyAlbumDetail(spotifyId) {
   return { album, tracks };
 }
 
-function normalizeName(str) {
-  return String(str || '')
-    .toLowerCase()
-    .replace(/\s*[-–—]\s*(the\s+\d+\w*\s+(mini\s+)?album|single|ep).*$/i, '')
-    .replace(/\s*\((deluxe|remastered|special|expanded)[^)]*\)/gi, '')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim();
-}
-
 async function findSpotifyArtistByName(name) {
   const { configured } = getCredentials();
   const clean = String(name || '').trim();
   if (!configured || !clean) return null;
 
   const data = await spotifyGet(
-    `/search?q=${encodeURIComponent(clean)}&type=artist&limit=5`
+    `/search?q=${encodeURIComponent(clean)}&type=artist&market=US&limit=5`
   );
   const items = (data.artists?.items || []).map(mapSpotifyArtist);
   if (items.length === 0) return null;
@@ -257,7 +381,7 @@ async function findSpotifyAlbumByTitle(title, artistName = '') {
     ? `${strippedTitle || cleanTitle} ${cleanArtist}`
     : cleanTitle;
   const data = await spotifyGet(
-    `/search?q=${encodeURIComponent(query)}&type=album&limit=8`
+    `/search?q=${encodeURIComponent(query)}&type=album&market=US&limit=10`
   );
   const items = (data.albums?.items || []).map(mapSpotifyAlbum);
   if (items.length === 0) return null;

@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { promisify } = require('util');
 const express = require('express');
-const { UPLOADS_ROOT, get, run } = require('../db');
+const { UPLOADS_ROOT, all, get, run } = require('../db');
 const { optionalAuth } = require('../middleware/auth');
 const {
   getCredentials,
@@ -63,10 +63,63 @@ router.get('/search', async (req, res) => {
   }
 });
 
+function isLocalAudioOnDisk(fileUrl) {
+  if (!fileUrl || typeof fileUrl !== 'string') return false;
+  const rel = fileUrl.replace(/^\/+/, '').replace(/^uploads[\\/]/, '');
+  return fs.existsSync(path.join(UPLOADS_ROOT, rel));
+}
+
+async function annotateSpotifyTracksCacheStatus(spTracks) {
+  if (!Array.isArray(spTracks) || spTracks.length === 0) return [];
+  const cachedRows = await all(
+    `SELECT t.id, t.title, t.file_url, t.spotify_id, ar.name AS artist_name
+     FROM tracks t
+     LEFT JOIN artists ar ON ar.id = t.artist_id
+     WHERE t.is_preview = 0 AND t.file_url != ''`
+  );
+
+  const bySpotifyId = new Map();
+  const byTitleArtist = new Map();
+  for (const row of cachedRows) {
+    if (!isLocalAudioOnDisk(row.file_url)) continue;
+    if (row.spotify_id) {
+      bySpotifyId.set(row.spotify_id, row);
+    }
+    const key = `${String(row.title || '').toLowerCase()}::${String(
+      row.artist_name || ''
+    ).toLowerCase()}`;
+    byTitleArtist.set(key, row);
+  }
+
+  return spTracks.map((tr) => {
+    const firstArtist = String(tr.artist_name || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const fullArtist = String(tr.artist_name || '').trim().toLowerCase();
+    const titleLower = String(tr.title || '').trim().toLowerCase();
+    const hit =
+      (tr.spotify_id && bySpotifyId.get(tr.spotify_id)) ||
+      byTitleArtist.get(`${titleLower}::${fullArtist}`) ||
+      byTitleArtist.get(`${titleLower}::${firstArtist}`);
+
+    if (hit) {
+      return {
+        ...tr,
+        is_cached: true,
+        local_track_id: hit.id,
+        file_url: hit.file_url,
+      };
+    }
+    return { ...tr, is_cached: false };
+  });
+}
+
 router.get('/artists/:spotifyId', async (req, res) => {
   try {
     const data = await getSpotifyArtistProfile(req.params.spotifyId);
-    return res.json(data);
+    const topTracks = await annotateSpotifyTracksCacheStatus(data.topTracks);
+    return res.json({ ...data, topTracks });
   } catch (err) {
     if (err.message === 'SPOTIFY_NOT_CONFIGURED') {
       return res.status(503).json({
@@ -81,7 +134,8 @@ router.get('/artists/:spotifyId', async (req, res) => {
 router.get('/albums/:spotifyId', async (req, res) => {
   try {
     const data = await getSpotifyAlbumDetail(req.params.spotifyId);
-    return res.json(data);
+    const tracks = await annotateSpotifyTracksCacheStatus(data.tracks);
+    return res.json({ ...data, tracks });
   } catch (err) {
     if (err.message === 'SPOTIFY_NOT_CONFIGURED') {
       return res.status(503).json({
@@ -125,7 +179,17 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
     const rel = existing.file_url.replace(/^\/+/, '').replace(/^uploads[\\/]/, '');
     const diskPath = path.join(UPLOADS_ROOT, rel);
     if (fs.existsSync(diskPath)) {
-      return { track: { ...existing, is_liked: Boolean(existing.is_liked) }, cached: true };
+      if (Number(payload.album_id) > 0 && existing.album_id !== Number(payload.album_id)) {
+        await run('UPDATE tracks SET album_id = ? WHERE id = ?', [
+          Number(payload.album_id),
+          existing.id,
+        ]);
+        existing.album_id = Number(payload.album_id);
+      }
+      return {
+        track: { ...existing, is_liked: Boolean(existing.is_liked), is_cached: true },
+        cached: true,
+      };
     }
   }
 
@@ -203,10 +267,17 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
     await run('UPDATE artists SET avatar_url = ? WHERE id = ?', [coverUrl, artistRow.id]);
   }
 
-  let albumRow = await get(
-    'SELECT id, cover_url FROM albums WHERE title = ? COLLATE NOCASE AND artist_id = ?',
-    [albumTitle, artistRow.id]
-  );
+  const requestedAlbumId = Number(payload.album_id) || 0;
+  let albumRow = null;
+  if (requestedAlbumId > 0) {
+    albumRow = await get('SELECT id, cover_url FROM albums WHERE id = ?', [requestedAlbumId]);
+  }
+  if (!albumRow) {
+    albumRow = await get(
+      'SELECT id, cover_url FROM albums WHERE title = ? COLLATE NOCASE AND artist_id = ?',
+      [albumTitle, artistRow.id]
+    );
+  }
   if (!albumRow) {
     const res = await run(
       'INSERT INTO albums (title, artist_id, cover_url, release_year) VALUES (?, ?, ?, ?)',
@@ -221,10 +292,11 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
   if (trackId) {
     await run(
       `UPDATE tracks
-       SET file_url = ?, cover_url = COALESCE(NULLIF(?, ''), cover_url),
+       SET file_url = ?, album_id = COALESCE(?, album_id),
+           cover_url = COALESCE(NULLIF(?, ''), cover_url),
            duration_sec = ?, is_preview = 0, youtube_id = ?, spotify_id = ?
        WHERE id = ?`,
-      [fileUrl, coverUrl, durationSec, chosen.videoId, spotifyId, trackId]
+      [fileUrl, albumRow.id, coverUrl, durationSec, chosen.videoId, spotifyId, trackId]
     );
   } else {
     const insertRes = await run(
@@ -251,7 +323,10 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
     [userId, trackId]
   );
 
-  return { track: { ...saved, is_liked: Boolean(saved?.is_liked) }, cached: false };
+  return {
+    track: { ...saved, is_liked: Boolean(saved?.is_liked), is_cached: true },
+    cached: false,
+  };
 }
 
 router.post('/play', optionalAuth, async (req, res) => {

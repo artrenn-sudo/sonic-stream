@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDownCircle,
   AudioLines,
+  CheckCircle2,
   Clock,
   Disc3,
   Loader2,
   Mic2,
   Play,
+  Shuffle,
   Users,
 } from 'lucide-react';
 import { api } from '../api/client';
@@ -13,6 +16,7 @@ import { usePlayer } from '../context/PlayerContext';
 import type {
   RouteView,
   SpotifyAlbumDetailResponse,
+  SpotifyAlbumItem,
   SpotifyArtistDetailResponse,
   SpotifyTrackItem,
   Track,
@@ -44,6 +48,35 @@ function formatFollowers(count: number): string {
   return `${count.toLocaleString()} followers`;
 }
 
+function toContextTrack(
+  item: SpotifyTrackItem,
+  idx: number,
+  fallbackAlbum?: SpotifyAlbumItem,
+  resolvedMap?: Map<string, Track>
+): Track {
+  const cached = resolvedMap?.get(item.spotify_id);
+  if (cached) return cached;
+  return {
+    id: item.local_track_id && item.local_track_id > 0 ? item.local_track_id : -(5000 + idx),
+    title: item.title,
+    artist_id: 0,
+    album_id: null,
+    file_url: item.file_url || '',
+    cover_url: item.cover_url || fallbackAlbum?.cover_url || '',
+    canvas_gif_url: '',
+    duration_sec: item.duration_sec,
+    genre: 'Spotify',
+    lyrics: '',
+    play_count: 0,
+    is_preview: 0,
+    spotify_id: item.spotify_id,
+    artist_name: item.artist_name,
+    album_title: item.album_title || fallbackAlbum?.title || 'Single',
+    is_liked: false,
+    is_cached: Boolean(item.is_cached),
+  };
+}
+
 export function SpotifyDetailView({
   route,
   onNavigate,
@@ -51,12 +84,27 @@ export function SpotifyDetailView({
   onLibraryChanged,
   onShowToast,
 }: SpotifyDetailViewProps) {
-  const { currentTrack, isPlaying } = usePlayer();
+  const {
+    currentTrack,
+    isPlaying,
+    isShuffle,
+    toggleShuffle,
+    loadingSpotifyId,
+    syncCachedTrack,
+  } = usePlayer();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [artistData, setArtistData] = useState<SpotifyArtistDetailResponse | null>(null);
   const [albumData, setAlbumData] = useState<SpotifyAlbumDetailResponse | null>(null);
   const [loadingTrackId, setLoadingTrackId] = useState<string | null>(null);
+
+  const [cachedSpotifyIds, setCachedSpotifyIds] = useState<Set<string>>(new Set());
+  const [resolvedTracksMap, setResolvedTracksMap] = useState<Map<string, Track>>(new Map());
+  const [albumDownloading, setAlbumDownloading] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -64,12 +112,21 @@ export function SpotifyDetailView({
     setError(null);
     setArtistData(null);
     setAlbumData(null);
+    setAlbumDownloading(false);
+    setDownloadProgress(null);
+    setResolvedTracksMap(new Map());
 
     if (route.type === 'spotify-artist') {
       api
         .getSpotifyArtist(route.spotifyId)
         .then((res) => {
-          if (active) setArtistData(res);
+          if (!active) return;
+          setArtistData(res);
+          const initialCached = new Set<string>();
+          for (const t of res.topTracks) {
+            if (t.is_cached) initialCached.add(t.spotify_id);
+          }
+          setCachedSpotifyIds(initialCached);
         })
         .catch((err: unknown) => {
           if (active) {
@@ -83,7 +140,13 @@ export function SpotifyDetailView({
       api
         .getSpotifyAlbum(route.spotifyId)
         .then((res) => {
-          if (active) setAlbumData(res);
+          if (!active) return;
+          setAlbumData(res);
+          const initialCached = new Set<string>();
+          for (const t of res.tracks) {
+            if (t.is_cached) initialCached.add(t.spotify_id);
+          }
+          setCachedSpotifyIds(initialCached);
         })
         .catch((err: unknown) => {
           if (active) {
@@ -100,18 +163,108 @@ export function SpotifyDetailView({
     };
   }, [route]);
 
-  const handlePlaySpotifyItem = async (item: SpotifyTrackItem, contextLabel: string) => {
+  const handlePlaySpotifyItem = async (
+    item: SpotifyTrackItem,
+    list: SpotifyTrackItem[],
+    contextLabel: string,
+    fallbackAlbum?: SpotifyAlbumItem
+  ) => {
     if (loadingTrackId) return;
     setLoadingTrackId(item.spotify_id);
     try {
-      const { track } = await api.playSpotifyTrack(item);
-      onPlayTrack(track, [track], contextLabel);
+      const { track } = await api.playSpotifyTrack({
+        ...item,
+        cover_url: item.cover_url || fallbackAlbum?.cover_url || '',
+        album_title: item.album_title || fallbackAlbum?.title || 'Single',
+      });
+      const nextMap = new Map(resolvedTracksMap);
+      nextMap.set(item.spotify_id, track);
+      setResolvedTracksMap(nextMap);
+      setCachedSpotifyIds((prev) => {
+        const next = new Set(prev);
+        next.add(item.spotify_id);
+        return next;
+      });
+      syncCachedTrack(track, item.spotify_id);
+
+      const contextTracks = list.map((tr, idx) =>
+        tr.spotify_id === item.spotify_id
+          ? track
+          : toContextTrack(tr, idx, fallbackAlbum, nextMap)
+      );
+      onPlayTrack(track, contextTracks, contextLabel);
       onLibraryChanged();
     } catch (err: unknown) {
       onShowToast(err instanceof Error ? err.message : 'Failed to stream full track');
     } finally {
       setLoadingTrackId(null);
     }
+  };
+
+  const allAlbumCached = useMemo(() => {
+    if (!albumData || albumData.tracks.length === 0) return false;
+    return albumData.tracks.every(
+      (t) => t.is_cached || cachedSpotifyIds.has(t.spotify_id)
+    );
+  }, [albumData, cachedSpotifyIds]);
+
+  const handleDownloadEntireAlbum = async () => {
+    if (!albumData || albumDownloading || allAlbumCached) return;
+    const uncached = albumData.tracks.filter(
+      (t) => !t.is_cached && !cachedSpotifyIds.has(t.spotify_id)
+    );
+    if (uncached.length === 0) return;
+
+    setAlbumDownloading(true);
+    setDownloadProgress({ done: 0, total: albumData.tracks.length });
+    const alreadyDoneCount = albumData.tracks.length - uncached.length;
+    let completed = alreadyDoneCount;
+    setDownloadProgress({ done: completed, total: albumData.tracks.length });
+
+    let cursor = 0;
+    const concurrency = 2;
+
+    const worker = async () => {
+      while (cursor < uncached.length) {
+        const current = uncached[cursor++];
+        if (!current) break;
+        try {
+          const { track } = await api.playSpotifyTrack({
+            ...current,
+            cover_url: current.cover_url || albumData.album.cover_url || '',
+            album_title: current.album_title || albumData.album.title,
+          });
+          setCachedSpotifyIds((prev) => {
+            const next = new Set(prev);
+            next.add(current.spotify_id);
+            return next;
+          });
+          setResolvedTracksMap((prev) => {
+            const next = new Map(prev);
+            next.set(current.spotify_id, track);
+            return next;
+          });
+          syncCachedTrack(track, current.spotify_id);
+        } catch {
+          // Continue caching remaining tracks even if one track fails.
+        } finally {
+          completed += 1;
+          setDownloadProgress({
+            done: Math.min(completed, albumData.tracks.length),
+            total: albumData.tracks.length,
+          });
+        }
+      }
+    };
+
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, uncached.length) }, () => worker())
+    );
+
+    setAlbumDownloading(false);
+    setDownloadProgress(null);
+    onLibraryChanged();
+    onShowToast(`Downloaded "${albumData.album.title}" for gapless playback`);
   };
 
   if (loading) {
@@ -167,7 +320,7 @@ export function SpotifyDetailView({
             </div>
 
             <div className="min-w-0 flex-1 space-y-2">
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-[11px] font-bold text-emerald-300 uppercase tracking-wider">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-[11px] font-bold text-emerald-300 uppercase tracking-wider">
                 <span>Verified Artist</span>
               </div>
               <h1 className="text-3xl sm:text-5xl font-black text-white tracking-tight truncate">
@@ -193,7 +346,7 @@ export function SpotifyDetailView({
               <button
                 type="button"
                 disabled={Boolean(loadingTrackId)}
-                onClick={() => handlePlaySpotifyItem(firstTop, artist.name)}
+                onClick={() => handlePlaySpotifyItem(firstTop, topTracks, artist.name)}
                 className="h-12 px-6 rounded-full text-black font-bold text-sm flex items-center gap-2 shadow-xl hover:scale-[1.03] disabled:opacity-60 transition-transform cursor-pointer"
                 style={{ backgroundColor: 'var(--accent-color)' }}
               >
@@ -217,10 +370,14 @@ export function SpotifyDetailView({
           {/* Popular Tracks */}
           {topTracks.length > 0 && (
             <section>
-              <h2 className="text-lg font-bold text-white mb-3">Popular</h2>
-              <div className="space-y-1">
+              <h2 className="text-xl font-bold text-white mb-3">Popular</h2>
+              <div className="space-y-0.5">
                 {topTracks.map((item, idx) => {
-                  const isRowLoading = loadingTrackId === item.spotify_id;
+                  const isRowLoading =
+                    loadingTrackId === item.spotify_id ||
+                    loadingSpotifyId === item.spotify_id;
+                  const isCached =
+                    Boolean(item.is_cached) || cachedSpotifyIds.has(item.spotify_id);
                   const isActive =
                     currentTrack?.spotify_id === item.spotify_id ||
                     (currentTrack?.title.toLowerCase() === item.title.toLowerCase() &&
@@ -230,7 +387,7 @@ export function SpotifyDetailView({
                   return (
                     <div
                       key={item.spotify_id}
-                      onClick={() => handlePlaySpotifyItem(item, artist.name)}
+                      onClick={() => handlePlaySpotifyItem(item, topTracks, artist.name)}
                       className="px-3 py-2 rounded-md hover:bg-white/[0.08] flex items-center gap-3.5 group cursor-pointer transition-colors"
                     >
                       <div className="w-6 text-center text-xs font-mono text-neutral-400 shrink-0">
@@ -252,7 +409,7 @@ export function SpotifyDetailView({
                         )}
                       </div>
 
-                      <div className="w-10 h-10 rounded-lg overflow-hidden bg-[#181C2A] shrink-0 flex items-center justify-center">
+                      <div className="w-10 h-10 rounded overflow-hidden bg-[#282828] shrink-0 flex items-center justify-center">
                         {item.cover_url ? (
                           <img
                             src={item.cover_url}
@@ -271,15 +428,20 @@ export function SpotifyDetailView({
                         >
                           {item.title}
                         </p>
-                        <p className="text-xs text-neutral-400 truncate">
-                          {isRowLoading ? (
-                            <span style={{ color: 'var(--accent-color)' }}>
-                              Loading full track...
-                            </span>
-                          ) : (
-                            item.album_title
+                        <div className="flex items-center gap-1.5 text-xs text-neutral-400 truncate">
+                          {isCached && (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[#1DB954] shrink-0" />
                           )}
-                        </p>
+                          <span className="truncate">
+                            {isRowLoading ? (
+                              <span style={{ color: 'var(--accent-color)' }}>
+                                Loading full track...
+                              </span>
+                            ) : (
+                              item.album_title
+                            )}
+                          </span>
+                        </div>
                       </div>
 
                       <span className="text-xs font-mono text-neutral-400 tabular-nums">
@@ -295,8 +457,8 @@ export function SpotifyDetailView({
           {/* Full Discography: Albums */}
           {albums.length > 0 && (
             <section>
-              <h2 className="text-lg font-bold text-white mb-3">Albums</h2>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+              <h2 className="text-xl font-bold text-white mb-3">Albums</h2>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
                 {albums.map((al) => (
                   <button
                     key={al.spotify_id}
@@ -319,8 +481,8 @@ export function SpotifyDetailView({
                         </div>
                       )}
                     </div>
-                    <p className="text-sm font-semibold text-white truncate">{al.title}</p>
-                    <p className="text-xs text-neutral-400 mt-0.5">
+                    <p className="text-sm font-bold text-white truncate">{al.title}</p>
+                    <p className="text-xs text-[#a7a7a7] mt-0.5">
                       {al.release_year ? `${al.release_year} • Album` : 'Album'}
                     </p>
                   </button>
@@ -332,8 +494,8 @@ export function SpotifyDetailView({
           {/* Full Discography: Singles & EPs */}
           {singles.length > 0 && (
             <section>
-              <h2 className="text-lg font-bold text-white mb-3">Singles &amp; EPs</h2>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+              <h2 className="text-xl font-bold text-white mb-3">Singles &amp; EPs</h2>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
                 {singles.map((sg) => (
                   <button
                     key={sg.spotify_id}
@@ -356,8 +518,8 @@ export function SpotifyDetailView({
                         </div>
                       )}
                     </div>
-                    <p className="text-sm font-semibold text-white truncate">{sg.title}</p>
-                    <p className="text-xs text-neutral-400 mt-0.5">
+                    <p className="text-sm font-bold text-white truncate">{sg.title}</p>
+                    <p className="text-xs text-[#a7a7a7] mt-0.5">
                       {sg.release_year ? `${sg.release_year} • Single` : 'Single'}
                     </p>
                   </button>
@@ -421,23 +583,69 @@ export function SpotifyDetailView({
           </div>
 
           {firstTrack && (
-            <div className="mt-6 flex items-center gap-4">
+            <div className="mt-6 flex items-center gap-3.5 flex-wrap">
               <button
                 type="button"
                 disabled={Boolean(loadingTrackId)}
-                onClick={() => handlePlaySpotifyItem(firstTrack, album.title)}
-                className="h-12 px-6 rounded-full text-black font-bold text-sm flex items-center gap-2 shadow-xl hover:scale-[1.03] disabled:opacity-60 transition-transform cursor-pointer"
+                onClick={() =>
+                  handlePlaySpotifyItem(firstTrack, tracks, album.title, album)
+                }
+                title="Play Album"
+                className="w-12 h-12 rounded-full text-black flex items-center justify-center shadow-xl hover:scale-105 disabled:opacity-60 transition-transform cursor-pointer"
                 style={{ backgroundColor: 'var(--accent-color)' }}
               >
                 {loadingTrackId === firstTrack.spotify_id ? (
+                  <Loader2 className="w-5 h-5 animate-spin text-black" />
+                ) : (
+                  <Play className="w-5 h-5 fill-black ml-0.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleShuffle}
+                title="Shuffle"
+                className={`w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer ${
+                  isShuffle ? 'text-[#1DB954]' : 'text-neutral-300 hover:text-white'
+                }`}
+              >
+                <Shuffle className="w-4 h-4" />
+              </button>
+
+              {/* Download Entire Album Button */}
+              <button
+                type="button"
+                disabled={albumDownloading || allAlbumCached}
+                onClick={handleDownloadEntireAlbum}
+                title={
+                  allAlbumCached
+                    ? 'Album downloaded for offline/gapless playback'
+                    : 'Download entire album'
+                }
+                className={`h-9 px-3.5 rounded-full flex items-center gap-1.5 text-xs font-bold transition-all cursor-pointer ${
+                  allAlbumCached
+                    ? 'bg-[#1DB954]/15 text-[#1DB954]'
+                    : albumDownloading
+                      ? 'bg-white/15 text-white'
+                      : 'bg-white/10 hover:bg-white/20 text-neutral-200 hover:text-white'
+                }`}
+              >
+                {albumDownloading && downloadProgress ? (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Loading full track...</span>
+                    <Loader2 className="w-4 h-4 animate-spin text-[#1DB954]" />
+                    <span>
+                      Downloading {downloadProgress.done}/{downloadProgress.total}...
+                    </span>
+                  </>
+                ) : allAlbumCached ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4 text-[#1DB954]" />
+                    <span>Downloaded</span>
                   </>
                 ) : (
                   <>
-                    <Play className="w-5 h-5 fill-black" />
-                    <span>Play Album</span>
+                    <ArrowDownCircle className="w-4 h-4" />
+                    <span>Download Album</span>
                   </>
                 )}
               </button>
@@ -454,9 +662,13 @@ export function SpotifyDetailView({
             </span>
           </div>
 
-          <div className="space-y-1">
+          <div className="space-y-0.5">
             {tracks.map((item, idx) => {
-              const isRowLoading = loadingTrackId === item.spotify_id;
+              const isRowLoading =
+                loadingTrackId === item.spotify_id ||
+                loadingSpotifyId === item.spotify_id;
+              const isCached =
+                Boolean(item.is_cached) || cachedSpotifyIds.has(item.spotify_id);
               const isActive =
                 currentTrack?.spotify_id === item.spotify_id ||
                 (currentTrack?.title.toLowerCase() === item.title.toLowerCase() &&
@@ -466,7 +678,9 @@ export function SpotifyDetailView({
               return (
                 <div
                   key={item.spotify_id}
-                  onClick={() => handlePlaySpotifyItem(item, album.title)}
+                  onClick={() =>
+                    handlePlaySpotifyItem(item, tracks, album.title, album)
+                  }
                   className="grid grid-cols-[28px_1fr_56px] gap-3 items-center px-3 py-2.5 rounded-md hover:bg-white/[0.08] group cursor-pointer transition-colors"
                 >
                   <div className="text-center text-xs font-mono text-neutral-400">
@@ -495,15 +709,20 @@ export function SpotifyDetailView({
                     >
                       {item.title}
                     </p>
-                    <p className="text-xs text-neutral-400 truncate">
-                      {isRowLoading ? (
-                        <span style={{ color: 'var(--accent-color)' }}>
-                          Loading full track...
-                        </span>
-                      ) : (
-                        item.artist_name
+                    <div className="flex items-center gap-1.5 text-xs text-neutral-400 truncate">
+                      {isCached && (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[#1DB954] shrink-0" />
                       )}
-                    </p>
+                      <span className="truncate">
+                        {isRowLoading ? (
+                          <span style={{ color: 'var(--accent-color)' }}>
+                            Loading full track...
+                          </span>
+                        ) : (
+                          item.artist_name
+                        )}
+                      </span>
+                    </div>
                   </div>
 
                   <span className="text-xs font-mono text-neutral-400 tabular-nums text-right">

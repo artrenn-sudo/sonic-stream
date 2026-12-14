@@ -1,5 +1,7 @@
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
-const { all, get, run } = require('../db');
+const { UPLOADS_ROOT, all, get, run } = require('../db');
 const { optionalAuth, requireAuth } = require('../middleware/auth');
 const {
   getCredentials,
@@ -19,8 +21,21 @@ function normalizeTrackTitle(str) {
     .trim();
 }
 
+function isTrackFileCached(row) {
+  if (!row || !row.file_url || Number(row.is_preview) === 1) return false;
+  if (String(row.file_url).includes('itunes_')) return false;
+  const rel = String(row.file_url)
+    .replace(/^\/+/, '')
+    .replace(/^uploads[\\/]/, '');
+  return fs.existsSync(path.join(UPLOADS_ROOT, rel));
+}
+
 function withLikedFlag(rows) {
-  return rows.map((row) => ({ ...row, is_liked: Boolean(row.is_liked) }));
+  return rows.map((row) => ({
+    ...row,
+    is_liked: Boolean(row.is_liked),
+    is_cached: isTrackFileCached(row),
+  }));
 }
 
 router.get('/playlists/:id', optionalAuth, async (req, res) => {
@@ -220,9 +235,10 @@ router.delete('/playlists/:id/tracks/:trackId', requireAuth, async (req, res) =>
 
 router.get('/artists/:id', optionalAuth, async (req, res) => {
   try {
-    const artist = await get('SELECT id, name, avatar_url, bio FROM artists WHERE id = ?', [
-      req.params.id,
-    ]);
+    const artist = await get(
+      'SELECT id, name, avatar_url, bio, spotify_id FROM artists WHERE id = ?',
+      [req.params.id]
+    );
     if (!artist) {
       return res.status(404).json({ error: 'Artist not found' });
     }
@@ -252,6 +268,7 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
                   ''
                 ) AS cover_url,
                 a.release_year,
+                a.spotify_id,
                 ar.name AS artist_name
          FROM albums a
          LEFT JOIN artists ar ON ar.id = a.artist_id
@@ -264,15 +281,22 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
     let mergedTracks = withLikedFlag(tracks);
     let mergedAlbums = [...albums];
 
-    if (
-      getCredentials().configured &&
-      (!artist.avatar_url || tracks.length <= 5 || albums.length <= 3)
-    ) {
+    // Always hydrate full Spotify discography & top tracks for local artists
+    if (getCredentials().configured) {
       try {
-        const spMatch = await findSpotifyArtistByName(artist.name);
-        if (spMatch?.spotify_id) {
-          const spProfile = await getSpotifyArtistProfile(spMatch.spotify_id);
-          const hdAvatar = spProfile.artist.avatar_url || spMatch.avatar_url || '';
+        let targetSpotifyId = (artist.spotify_id || '').trim();
+        let fallbackAvatar = '';
+        if (!targetSpotifyId) {
+          const spMatch = await findSpotifyArtistByName(artist.name);
+          if (spMatch?.spotify_id) {
+            targetSpotifyId = spMatch.spotify_id;
+            fallbackAvatar = spMatch.avatar_url || '';
+          }
+        }
+
+        if (targetSpotifyId) {
+          const spProfile = await getSpotifyArtistProfile(targetSpotifyId);
+          const hdAvatar = spProfile.artist.avatar_url || fallbackAvatar || '';
           const genreText =
             spProfile.artist.genres && spProfile.artist.genres.length > 0
               ? spProfile.artist.genres.slice(0, 3).join(', ')
@@ -286,37 +310,45 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
             !artist.bio ||
             /catalog$/i.test(artist.bio.trim()) ||
             /on SonicStream$/i.test(artist.bio.trim());
+          const nextBio = shouldUpdateBio && spBio ? spBio : artist.bio;
+          const nextAvatar = hdAvatar || artist.avatar_url;
 
-          if (hdAvatar && artist.avatar_url !== hdAvatar) {
-            const nextBio = shouldUpdateBio && spBio ? spBio : artist.bio;
-            await run('UPDATE artists SET avatar_url = ?, bio = ? WHERE id = ?', [
-              hdAvatar,
-              nextBio,
-              artist.id,
-            ]);
-            artist.avatar_url = hdAvatar;
+          if (
+            nextAvatar !== artist.avatar_url ||
+            nextBio !== artist.bio ||
+            artist.spotify_id !== targetSpotifyId
+          ) {
+            await run(
+              'UPDATE artists SET avatar_url = ?, bio = ?, spotify_id = ? WHERE id = ?',
+              [nextAvatar, nextBio, targetSpotifyId, artist.id]
+            );
+            artist.avatar_url = nextAvatar;
             artist.bio = nextBio;
-          } else if (shouldUpdateBio && spBio) {
-            await run('UPDATE artists SET bio = ? WHERE id = ?', [spBio, artist.id]);
-            artist.bio = spBio;
+            artist.spotify_id = targetSpotifyId;
           }
 
           const allSpAlbums = [...spProfile.albums, ...spProfile.singles];
 
-          // Backfill missing covers on existing local albums
+          // Backfill missing covers/spotify_id on existing local albums
           for (const localAl of mergedAlbums) {
-            if (!localAl.cover_url) {
-              const normLocal = normalizeTrackTitle(localAl.title);
-              const foundSpAl = allSpAlbums.find(
-                (sa) =>
-                  normalizeTrackTitle(sa.title) === normLocal ||
-                  normLocal.includes(normalizeTrackTitle(sa.title))
-              );
-              if (foundSpAl?.cover_url) {
-                localAl.cover_url = foundSpAl.cover_url;
+            const normLocal = normalizeTrackTitle(localAl.title);
+            const foundSpAl = allSpAlbums.find(
+              (sa) =>
+                normalizeTrackTitle(sa.title) === normLocal ||
+                normLocal.includes(normalizeTrackTitle(sa.title))
+            );
+            if (foundSpAl) {
+              const updatedCover = localAl.cover_url || foundSpAl.cover_url;
+              const updatedSpId = localAl.spotify_id || foundSpAl.spotify_id;
+              if (
+                updatedCover !== localAl.cover_url ||
+                updatedSpId !== localAl.spotify_id
+              ) {
+                localAl.cover_url = updatedCover;
+                localAl.spotify_id = updatedSpId;
                 await run(
-                  'UPDATE albums SET cover_url = ?, release_year = COALESCE(release_year, ?) WHERE id = ?',
-                  [foundSpAl.cover_url, foundSpAl.release_year, localAl.id]
+                  'UPDATE albums SET cover_url = ?, release_year = COALESCE(release_year, ?), spotify_id = ? WHERE id = ?',
+                  [updatedCover, foundSpAl.release_year, updatedSpId, localAl.id]
                 );
               }
             }
@@ -360,7 +392,7 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
             }
           });
 
-          // Merge full Spotify discography albums & singles
+          // Merge full Spotify discography albums & singles (deduplicated by normalized title)
           const existingAlbumKeys = new Set(
             mergedAlbums.map((a) => normalizeTrackTitle(a.title))
           );

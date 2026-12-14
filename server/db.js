@@ -70,9 +70,16 @@ async function initDb() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
       avatar_url TEXT DEFAULT '',
-      bio TEXT DEFAULT ''
+      bio TEXT DEFAULT '',
+      spotify_id TEXT DEFAULT ''
     )
   `);
+
+  const artistCols = await all('PRAGMA table_info(artists)');
+  const artistColNames = new Set(artistCols.map((c) => c.name));
+  if (!artistColNames.has('spotify_id')) {
+    await run("ALTER TABLE artists ADD COLUMN spotify_id TEXT DEFAULT ''");
+  }
 
   await run(`
     CREATE TABLE IF NOT EXISTS albums (
@@ -81,9 +88,16 @@ async function initDb() {
       artist_id INTEGER NOT NULL,
       cover_url TEXT DEFAULT '',
       release_year INTEGER,
+      spotify_id TEXT DEFAULT '',
       FOREIGN KEY (artist_id) REFERENCES artists(id) ON DELETE CASCADE
     )
   `);
+
+  const albumCols = await all('PRAGMA table_info(albums)');
+  const albumColNames = new Set(albumCols.map((c) => c.name));
+  if (!albumColNames.has('spotify_id')) {
+    await run("ALTER TABLE albums ADD COLUMN spotify_id TEXT DEFAULT ''");
+  }
 
   await run(`
     CREATE TABLE IF NOT EXISTS tracks (

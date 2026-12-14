@@ -3,12 +3,14 @@ const fs = require('fs');
 const path = require('path');
 const { promisify } = require('util');
 const express = require('express');
-const { UPLOADS_ROOT, all, get, run } = require('../db');
+const { UPLOADS_ROOT, all, get, run, extractPrimaryArtist } = require('../db');
 const { optionalAuth } = require('../middleware/auth');
 const {
   getCredentials,
+  getPersonalizedHomeFeed,
   getSpotifyAlbumDetail,
   getSpotifyArtistProfile,
+  getSpotifyRecommendations,
   searchSpotify,
 } = require('../services/spotify');
 
@@ -43,6 +45,148 @@ async function cacheRemoteCover(coverUrl, spotifyId) {
     return coverUrl;
   }
 }
+
+router.get('/home-feed', optionalAuth, async (req, res) => {
+  try {
+    let rawGenres =
+      typeof req.query.genres === 'string' ? req.query.genres.trim() : '';
+    if (!rawGenres && req.userId) {
+      const user = await get('SELECT favorite_genres FROM users WHERE id = ?', [
+        req.userId,
+      ]);
+      rawGenres = user?.favorite_genres || '';
+    }
+    const genresList = rawGenres
+      ? rawGenres
+          .split(',')
+          .map((g) => g.trim())
+          .filter(Boolean)
+      : [];
+    const data = await getPersonalizedHomeFeed(genresList);
+    return res.json(data);
+  } catch (err) {
+    console.error('Spotify home-feed error:', err.message);
+    return res.json({
+      configured: false,
+      genres: [],
+      topHits: [],
+      recommendedMixes: [],
+      popularArtists: [],
+    });
+  }
+});
+
+router.get('/recommendations', async (req, res) => {
+  try {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const excludeRaw =
+      typeof req.query.exclude === 'string' ? req.query.exclude : '';
+    const exclude = excludeRaw
+      .split('||')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const limit = Math.max(1, Math.min(12, Number(req.query.limit) || 6));
+    const tracks = await getSpotifyRecommendations(q, exclude, limit);
+    return res.json({ tracks });
+  } catch (err) {
+    console.error('Spotify recommendations error:', err.message);
+    return res.json({ tracks: [] });
+  }
+});
+
+router.post('/ensure-track', optionalAuth, async (req, res) => {
+  try {
+    const userId = req.userId || 0;
+    const payload = req.body || {};
+    const spotifyId = sanitizeSpotifyId(payload.spotify_id);
+    const title = String(payload.title || '').trim() || 'Untitled Track';
+    const fullArtistCredit = String(payload.artist_name || '').trim() || 'Artist';
+    const primaryArtistName = extractPrimaryArtist(fullArtistCredit);
+    const albumTitle = String(payload.album_title || '').trim() || 'Single';
+    const remoteCover = String(payload.cover_url || '').trim();
+    const durationSec = Math.max(0, Math.round(Number(payload.duration_sec) || 0));
+
+    const existing = await get(
+      `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
+              t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+              t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.artist_credit, t.created_at,
+              COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
+              ar.name AS primary_artist_name,
+              al.title AS album_title,
+              CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
+       FROM tracks t
+       LEFT JOIN artists ar ON ar.id = t.artist_id
+       LEFT JOIN albums al ON al.id = t.album_id
+       LEFT JOIN user_likes ul ON ul.track_id = t.id AND ul.user_id = ?
+       WHERE (? != '' AND t.spotify_id = ?)
+          OR (t.title = ? COLLATE NOCASE AND (ar.name = ? COLLATE NOCASE OR t.artist_credit = ? COLLATE NOCASE))
+       LIMIT 1`,
+      [userId, spotifyId, spotifyId, title, primaryArtistName, fullArtistCredit]
+    );
+
+    if (existing) {
+      return res.json({
+        track: {
+          ...existing,
+          is_liked: Boolean(existing.is_liked),
+          is_cached: isLocalAudioOnDisk(existing.file_url),
+        },
+      });
+    }
+
+    let artistRow = await get(
+      'SELECT id, avatar_url FROM artists WHERE name = ? COLLATE NOCASE',
+      [primaryArtistName]
+    );
+    if (!artistRow) {
+      const aRes = await run(
+        'INSERT INTO artists (name, avatar_url, bio) VALUES (?, ?, ?)',
+        [primaryArtistName, remoteCover, `${primaryArtistName} on SonicStream`]
+      );
+      artistRow = { id: aRes.lastID, avatar_url: remoteCover };
+    }
+
+    let albumRow = await get(
+      'SELECT id, cover_url FROM albums WHERE title = ? COLLATE NOCASE AND artist_id = ?',
+      [albumTitle, artistRow.id]
+    );
+    if (!albumRow) {
+      const alRes = await run(
+        'INSERT INTO albums (title, artist_id, cover_url, release_year) VALUES (?, ?, ?, ?)',
+        [albumTitle, artistRow.id, remoteCover, new Date().getFullYear()]
+      );
+      albumRow = { id: alRes.lastID, cover_url: remoteCover };
+    }
+
+    const ins = await run(
+      `INSERT INTO tracks
+        (title, artist_id, album_id, file_url, cover_url, canvas_gif_url, duration_sec, genre, lyrics, is_preview, spotify_id, artist_credit)
+       VALUES (?, ?, ?, '', ?, '', ?, 'Spotify', '', 0, ?, ?)`,
+      [title, artistRow.id, albumRow.id, remoteCover, durationSec, spotifyId, fullArtistCredit]
+    );
+
+    const created = await get(
+      `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
+              t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+              t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.artist_credit, t.created_at,
+              COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
+              ar.name AS primary_artist_name,
+              al.title AS album_title
+       FROM tracks t
+       LEFT JOIN artists ar ON ar.id = t.artist_id
+       LEFT JOIN albums al ON al.id = t.album_id
+       WHERE t.id = ?`,
+      [ins.lastID]
+    );
+
+    return res.status(201).json({
+      track: { ...created, is_liked: false, is_cached: false },
+    });
+  } catch (err) {
+    console.error('Ensure Spotify track error:', err);
+    return res.status(500).json({ error: 'Failed to save track to library' });
+  }
+});
 
 router.get('/status', (_req, res) => {
   const { configured } = getCredentials();
@@ -150,7 +294,8 @@ router.get('/albums/:spotifyId', async (req, res) => {
 async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
   const spotifyId = sanitizeSpotifyId(payload.spotify_id);
   const title = String(payload.title || '').trim() || 'Untitled Track';
-  const artistName = String(payload.artist_name || '').trim() || 'Artist';
+  const fullArtistCredit = String(payload.artist_name || '').trim() || 'Artist';
+  const primaryArtistName = extractPrimaryArtist(fullArtistCredit);
   const albumTitle = String(payload.album_title || '').trim() || 'Single';
   const remoteCover = String(payload.cover_url || '').trim();
   const fallbackDuration = Math.max(0, Math.round(Number(payload.duration_sec) || 0));
@@ -158,24 +303,22 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
   const existing = await get(
     `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
             t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
-            t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.created_at,
-            ar.name AS artist_name,
+            t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.artist_credit, t.created_at,
+            COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
+            ar.name AS primary_artist_name,
             al.title AS album_title,
             CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
      FROM tracks t
      LEFT JOIN artists ar ON ar.id = t.artist_id
      LEFT JOIN albums al ON al.id = t.album_id
      LEFT JOIN user_likes ul ON ul.track_id = t.id AND ul.user_id = ?
-     WHERE t.is_preview = 0
-       AND (
-         (? != '' AND t.spotify_id = ?)
-         OR (t.title = ? COLLATE NOCASE AND ar.name = ? COLLATE NOCASE)
-       )
+     WHERE (? != '' AND t.spotify_id = ?)
+        OR (t.title = ? COLLATE NOCASE AND (ar.name = ? COLLATE NOCASE OR t.artist_credit = ? COLLATE NOCASE))
      LIMIT 1`,
-    [userId, spotifyId, spotifyId, title, artistName]
+    [userId, spotifyId, spotifyId, title, primaryArtistName, fullArtistCredit]
   );
 
-  if (existing && existing.file_url) {
+  if (existing && existing.file_url && Number(existing.is_preview) === 0) {
     const rel = existing.file_url.replace(/^\/+/, '').replace(/^uploads[\\/]/, '');
     const diskPath = path.join(UPLOADS_ROOT, rel);
     if (fs.existsSync(diskPath)) {
@@ -195,7 +338,7 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
 
   fs.mkdirSync(AUDIO_DIR, { recursive: true });
   const fileKey = spotifyId || `${Date.now()}`;
-  const query = `${artistName} ${title} audio`.trim();
+  const query = `${primaryArtistName} ${title} audio`.trim();
 
   const { stdout } = await execFileAsync(
     'yt-dlp',
@@ -255,12 +398,12 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
 
   let artistRow = await get(
     'SELECT id, avatar_url FROM artists WHERE name = ? COLLATE NOCASE',
-    [artistName]
+    [primaryArtistName]
   );
   if (!artistRow) {
     const res = await run(
       'INSERT INTO artists (name, avatar_url, bio) VALUES (?, ?, ?)',
-      [artistName, coverUrl, `${artistName} on SonicStream`]
+      [primaryArtistName, coverUrl, `${primaryArtistName} on SonicStream`]
     );
     artistRow = { id: res.lastID, avatar_url: coverUrl };
   } else if (coverUrl && !artistRow.avatar_url) {
@@ -292,18 +435,39 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
   if (trackId) {
     await run(
       `UPDATE tracks
-       SET file_url = ?, album_id = COALESCE(?, album_id),
+       SET file_url = ?, artist_id = ?, album_id = COALESCE(?, album_id),
            cover_url = COALESCE(NULLIF(?, ''), cover_url),
-           duration_sec = ?, is_preview = 0, youtube_id = ?, spotify_id = ?
+           duration_sec = ?, is_preview = 0, youtube_id = ?, spotify_id = ?,
+           artist_credit = COALESCE(NULLIF(?, ''), artist_credit)
        WHERE id = ?`,
-      [fileUrl, albumRow.id, coverUrl, durationSec, chosen.videoId, spotifyId, trackId]
+      [
+        fileUrl,
+        artistRow.id,
+        albumRow.id,
+        coverUrl,
+        durationSec,
+        chosen.videoId,
+        spotifyId,
+        fullArtistCredit,
+        trackId,
+      ]
     );
   } else {
     const insertRes = await run(
       `INSERT INTO tracks
-        (title, artist_id, album_id, file_url, cover_url, canvas_gif_url, duration_sec, genre, lyrics, is_preview, youtube_id, spotify_id)
-       VALUES (?, ?, ?, ?, ?, '', ?, 'Spotify', '', 0, ?, ?)`,
-      [title, artistRow.id, albumRow.id, fileUrl, coverUrl, durationSec, chosen.videoId, spotifyId]
+        (title, artist_id, album_id, file_url, cover_url, canvas_gif_url, duration_sec, genre, lyrics, is_preview, youtube_id, spotify_id, artist_credit)
+       VALUES (?, ?, ?, ?, ?, '', ?, 'Spotify', '', 0, ?, ?, ?)`,
+      [
+        title,
+        artistRow.id,
+        albumRow.id,
+        fileUrl,
+        coverUrl,
+        durationSec,
+        chosen.videoId,
+        spotifyId,
+        fullArtistCredit,
+      ]
     );
     trackId = insertRes.lastID;
   }
@@ -311,8 +475,9 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
   const saved = await get(
     `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
             t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
-            t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.created_at,
-            ar.name AS artist_name,
+            t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.artist_credit, t.created_at,
+            COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
+            ar.name AS primary_artist_name,
             al.title AS album_title,
             CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
      FROM tracks t

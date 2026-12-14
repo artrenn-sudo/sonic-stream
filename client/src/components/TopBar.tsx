@@ -1,21 +1,26 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
   Bell,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Disc3,
   Home,
   ListMusic,
+  Lock,
   LogIn,
   LogOut,
   Mic2,
   Play,
   Plus,
   Search,
+  Settings,
   User as UserIcon,
   X,
 } from 'lucide-react';
 import { api, resolveMediaUrl } from '../api/client';
+import { usePlayer } from '../context/PlayerContext';
 import type {
   RouteView,
   SearchResponse,
@@ -38,11 +43,14 @@ interface TopBarProps {
   onHomeClick: () => void;
   onUploadClick: () => void;
   onOpenProfile: () => void;
+  onOpenRecents: () => void;
+  onOpenTasteSettings: () => void;
   onOpenAuth: () => void;
   onLogout: () => void;
   onNavigate: (view: RouteView) => void;
   onSelectTrack: (track: Track) => void;
   onSelectSpotifyTrack: (item: SpotifyTrackItem) => void;
+  onShowToast: (msg: string) => void;
 }
 
 export function TopBar({
@@ -58,12 +66,16 @@ export function TopBar({
   onHomeClick,
   onUploadClick,
   onOpenProfile,
+  onOpenRecents,
+  onOpenTasteSettings,
   onOpenAuth,
   onLogout,
   onNavigate,
   onSelectTrack,
   onSelectSpotifyTrack,
+  onShowToast,
 }: TopBarProps) {
+  const { isPrivateSession, setPrivateSession } = usePlayer();
   const [menuOpen, setMenuOpen] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [suggestions, setSuggestions] = useState<SearchResponse>({
@@ -486,56 +498,124 @@ export function TopBar({
           <button
             type="button"
             onClick={() => setMenuOpen((prev) => !prev)}
-            title={user ? user.display_name : 'Account'}
-            className="w-8 h-8 rounded-full overflow-hidden text-black font-bold text-xs flex items-center justify-center ring-2 ring-black hover:scale-105 transition-transform cursor-pointer"
+            title={
+              isPrivateSession
+                ? `${user ? user.display_name : 'Account'} (Private session active)`
+                : user
+                  ? user.display_name
+                  : 'Account'
+            }
+            className="relative w-8 h-8 rounded-full text-black font-bold text-xs flex items-center justify-center ring-2 ring-[#1f1f1f] hover:scale-105 transition-transform cursor-pointer"
             style={{ backgroundColor: 'var(--accent-color)' }}
           >
-            {hasCustomAvatar ? (
-              <img
-                src={resolveMediaUrl(user?.avatar_url)}
-                alt={user?.display_name || 'User'}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              initial
+            <span className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
+              {hasCustomAvatar ? (
+                <img
+                  src={resolveMediaUrl(user?.avatar_url)}
+                  alt={user?.display_name || 'User'}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                initial
+              )}
+            </span>
+            {isPrivateSession && (
+              <span
+                title="Private session"
+                className="w-3.5 h-3.5 rounded-full bg-[#3d91f4] text-white flex items-center justify-center absolute -bottom-0.5 -right-0.5 ring-2 ring-black"
+              >
+                <Lock className="w-2 h-2" />
+              </span>
             )}
           </button>
 
           {menuOpen && (
-            <div className="absolute right-0 mt-2 w-48 rounded-lg bg-[#282828] border border-white/10 shadow-2xl py-1.5 z-50">
+            <div className="absolute right-0 mt-2 w-56 rounded-md bg-[#282828] shadow-[0_16px_36px_rgba(0,0,0,0.75)] py-1.5 z-50 text-xs font-medium text-neutral-100">
+              {user && (
+                <div className="px-3.5 py-2.5 border-b border-white/10">
+                  <p className="text-xs font-bold text-white truncate">
+                    {user.display_name}
+                  </p>
+                  <p className="text-[11px] text-neutral-400 truncate">
+                    @{user.username}
+                  </p>
+                </div>
+              )}
+
+              {user && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenProfile();
+                  }}
+                  className="w-full px-3.5 py-2.5 text-left hover:bg-white/10 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <UserIcon className="w-4 h-4 text-neutral-300" />
+                  <span>Profile</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenRecents();
+                }}
+                className="w-full px-3.5 py-2.5 text-left hover:bg-white/10 flex items-center gap-2.5 cursor-pointer"
+              >
+                <Clock className="w-4 h-4 text-neutral-300" />
+                <span>Recents</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !isPrivateSession;
+                  setPrivateSession(next);
+                  onShowToast(
+                    next
+                      ? 'Private session started (listening history paused)'
+                      : 'Private session ended'
+                  );
+                }}
+                className="w-full px-3.5 py-2.5 text-left hover:bg-white/10 flex items-center justify-between cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Lock className="w-4 h-4 text-neutral-300" />
+                  <span>Private session</span>
+                </span>
+                {isPrivateSession && (
+                  <Check className="w-4 h-4 text-[#1DB954] stroke-[2.5]" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenTasteSettings();
+                }}
+                className="w-full px-3.5 py-2.5 text-left hover:bg-white/10 flex items-center gap-2.5 cursor-pointer"
+              >
+                <Settings className="w-4 h-4 text-neutral-300" />
+                <span>Settings / Taste Preferences</span>
+              </button>
+
+              <div className="my-1 h-px bg-white/10" />
+
               {user ? (
-                <>
-                  <div className="px-3 py-2 border-b border-white/10">
-                    <p className="text-xs font-bold text-white truncate">
-                      {user.display_name}
-                    </p>
-                    <p className="text-[11px] text-neutral-400 truncate">
-                      @{user.username}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenProfile();
-                    }}
-                    className="w-full px-3 py-2 text-left text-xs text-neutral-200 hover:bg-white/10 flex items-center gap-2 cursor-pointer"
-                  >
-                    <UserIcon className="w-3.5 h-3.5" />
-                    <span>Profile</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onLogout();
-                    }}
-                    className="w-full px-3 py-2 text-left text-xs text-neutral-200 hover:bg-white/10 flex items-center gap-2 cursor-pointer"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Log out</span>
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onLogout();
+                  }}
+                  className="w-full px-3.5 py-2.5 text-left hover:bg-white/10 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4 text-neutral-300" />
+                  <span>Log out</span>
+                </button>
               ) : (
                 <button
                   type="button"
@@ -543,9 +623,9 @@ export function TopBar({
                     setMenuOpen(false);
                     onOpenAuth();
                   }}
-                  className="w-full px-3 py-2 text-left text-xs text-neutral-200 hover:bg-white/10 flex items-center gap-2 cursor-pointer"
+                  className="w-full px-3.5 py-2.5 text-left hover:bg-white/10 flex items-center gap-2.5 cursor-pointer"
                 >
-                  <LogIn className="w-3.5 h-3.5" />
+                  <LogIn className="w-4 h-4 text-neutral-300" />
                   <span>Log in / Register</span>
                 </button>
               )}

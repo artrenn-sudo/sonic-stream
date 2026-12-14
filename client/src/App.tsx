@@ -16,6 +16,10 @@ import { ResizeHandle } from './components/ResizeHandle';
 import { RightSidebar } from './components/RightSidebar';
 import { SearchView } from './components/SearchView';
 import { SpotifyDetailView } from './components/SpotifyDetailView';
+import {
+  readGuestGenres,
+  TastePreferencesModal,
+} from './components/TastePreferencesModal';
 import { Toast } from './components/Toast';
 import { TopBar } from './components/TopBar';
 import { TrackContextMenu } from './components/TrackContextMenu';
@@ -86,6 +90,8 @@ export function App() {
     addToQueue,
     updateTrackLiked,
     registerLikeHandler,
+    setQueueOpen,
+    joinJamSession,
     userQueue,
   } = usePlayer();
 
@@ -95,6 +101,8 @@ export function App() {
   const isMiniRoute =
     window.location.hash === '#/mini' || window.location.search.includes('mode=mini');
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [tasteModalOpen, setTasteModalOpen] = useState(false);
+  const [guestGenres, setGuestGenres] = useState<string>(readGuestGenres);
   const [createPlaylistOpen, setCreatePlaylistOpen] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
 
@@ -181,6 +189,19 @@ export function App() {
         setStoredToken(null);
       });
   }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const jamCode = params.get('jam');
+    if (jamCode) {
+      joinJamSession(jamCode.toUpperCase(), user?.display_name || 'Guest')
+        .then((s) => {
+          setIsRightOpen(true);
+          showToast(`Joined Jam session ${s.code}`);
+        })
+        .catch(() => {});
+    }
+  }, [joinJamSession]);
 
   useEffect(() => {
     const color = user?.accent_color || '#1DB954';
@@ -466,11 +487,14 @@ export function App() {
         }}
         onUploadClick={handleUploadClick}
         onOpenProfile={() => navigateTo({ type: 'profile' })}
+        onOpenRecents={() => setQueueOpen(true, 'recent')}
+        onOpenTasteSettings={() => setTasteModalOpen(true)}
         onOpenAuth={() => setAuthModalOpen(true)}
         onLogout={handleLogout}
         onNavigate={navigateTo}
         onSelectTrack={(track) => playTrack(track, [track], 'Search')}
         onSelectSpotifyTrack={handleSelectSpotifyTrack}
+        onShowToast={showToast}
       />
 
       {/* 3-Column Floating Layout */}
@@ -495,7 +519,10 @@ export function App() {
             isLoading={isLoading}
             error={error}
             searchQuery={searchQuery}
+            favoriteGenres={user?.favorite_genres || guestGenres}
             onNavigate={navigateTo}
+            onPlayTrack={playTrack}
+            onOpenTasteModal={() => setTasteModalOpen(true)}
           />
         ) : currentView.type === 'search' ? (
           <SearchView
@@ -522,7 +549,15 @@ export function App() {
         ) : currentView.type === 'lyrics' ? (
           <LyricsView />
         ) : currentView.type === 'profile' && user ? (
-          <ProfileView user={user} onUserUpdated={setUser} />
+          <ProfileView
+            user={user}
+            playlists={homeData.playlists}
+            onUserUpdated={setUser}
+            onNavigate={navigateTo}
+            onPlayTrack={playTrack}
+            onToggleLike={handleToggleLikeTrack}
+            onShowToast={showToast}
+          />
         ) : currentView.type === 'profile' ? (
           <HomeView
             playlists={homeData.playlists}
@@ -531,7 +566,10 @@ export function App() {
             isLoading={isLoading}
             error={error}
             searchQuery={searchQuery}
+            favoriteGenres={guestGenres}
             onNavigate={navigateTo}
+            onPlayTrack={playTrack}
+            onOpenTasteModal={() => setTasteModalOpen(true)}
           />
         ) : currentView.type === 'spotify-artist' ||
           currentView.type === 'spotify-album' ? (
@@ -546,12 +584,15 @@ export function App() {
           <DetailView
             route={currentView}
             currentUser={user}
+            userPlaylists={userPlaylists}
             refreshKey={detailRefreshKey}
             onPlayTrack={playTrack}
             onNavigate={navigateTo}
             onLibraryChanged={loadHome}
             onRequireAuth={() => setAuthModalOpen(true)}
             onToggleLike={handleToggleLikeTrack}
+            onOpenRightSidebar={() => setIsRightOpen(true)}
+            onShowToast={showToast}
             onOpenContextMenu={(track, x, y, playlistContextId) =>
               setContextMenu({ track, x, y, playlistContextId })
             }
@@ -563,8 +604,10 @@ export function App() {
             <ResizeHandle onDragDelta={handleRightDrag} />
             <RightSidebar
               width={rightWidth}
+              currentUserName={user?.display_name || 'Listener'}
               onClose={() => setIsRightOpen(false)}
               onOpenLyrics={() => navigateTo({ type: 'lyrics' })}
+              onShowToast={showToast}
             />
           </>
         )}
@@ -635,6 +678,17 @@ export function App() {
           loadHome();
           playTrack(track, [track], 'Uploads');
           showToast(`Published "${track.title}"`);
+        }}
+      />
+
+      <TastePreferencesModal
+        isOpen={tasteModalOpen}
+        user={user}
+        onClose={() => setTasteModalOpen(false)}
+        onUpdated={(updatedUser, csv) => {
+          if (updatedUser) setUser(updatedUser);
+          setGuestGenres(csv);
+          showToast('Updated your personalized Home feed');
         }}
       />
 

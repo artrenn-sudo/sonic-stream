@@ -52,12 +52,17 @@ router.put('/', requireAuth, async (req, res) => {
         : existing.accent_color;
     const avatarUrl =
       typeof req.body.avatar_url === 'string' ? req.body.avatar_url.trim() : existing.avatar_url;
+    const favoriteGenres = Array.isArray(req.body.favorite_genres)
+      ? req.body.favorite_genres.map((g) => String(g).trim()).filter(Boolean).join(',')
+      : typeof req.body.favorite_genres === 'string'
+        ? req.body.favorite_genres.trim()
+        : existing.favorite_genres || '';
 
     await run(
       `UPDATE users
-       SET display_name = ?, bio = ?, accent_color = ?, avatar_url = ?
+       SET display_name = ?, bio = ?, accent_color = ?, avatar_url = ?, favorite_genres = ?
        WHERE id = ?`,
-      [displayName, bio, accentColor, avatarUrl, req.userId]
+      [displayName, bio, accentColor, avatarUrl, favoriteGenres, req.userId]
     );
 
     const updated = await get('SELECT * FROM users WHERE id = ?', [req.userId]);

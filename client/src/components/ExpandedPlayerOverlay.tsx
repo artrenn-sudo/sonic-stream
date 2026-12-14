@@ -242,108 +242,6 @@ export function ExpandedPlayerOverlay({
     setExpandedOpen(false);
   };
 
-  const renderMediaBox = () => {
-    if (mediaMode === 'video') {
-      return (
-        <div
-          ref={videoContainerRef}
-          onDoubleClick={handleToggleVideoFullscreen}
-          className={`w-full ${
-            isVideoFullscreen
-              ? 'h-screen w-screen rounded-none'
-              : inlineLyricsOpen
-                ? 'aspect-video max-h-[54vh] rounded-xl'
-                : 'max-w-3xl aspect-video rounded-xl'
-          } overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.65)] bg-black flex items-center justify-center relative group`}
-        >
-          {videoLoading || !currentTrack?.video_url ? (
-            <div className="flex flex-col items-center gap-2.5 text-neutral-300">
-              <Loader2
-                className="w-8 h-8 animate-spin"
-                style={{ color: 'var(--accent-color)' }}
-              />
-              <span className="text-xs font-semibold">
-                Loading Official Music Video...
-              </span>
-            </div>
-          ) : (
-            <>
-              <video
-                ref={registerVideoElement}
-                src={resolveMediaUrl(currentTrack.video_url)}
-                playsInline
-                onClick={togglePlay}
-                className="w-full h-full object-contain cursor-pointer"
-              />
-
-              {/* Hover Video Controls Overlay (Play/Pause + Fullscreen Toggle) */}
-              <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/80 via-black/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-between pointer-events-none">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    togglePlay();
-                  }}
-                  title={isPlaying ? 'Pause Video' : 'Play Video'}
-                  className="w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center pointer-events-auto cursor-pointer transition-colors"
-                >
-                  {isPlaying ? (
-                    <Pause className="w-4 h-4 fill-white" />
-                  ) : (
-                    <Play className="w-4 h-4 fill-white ml-0.5" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleToggleVideoFullscreen();
-                  }}
-                  title={isVideoFullscreen ? 'Exit Fullscreen' : 'Fullscreen Video'}
-                  className="w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center pointer-events-auto cursor-pointer transition-colors"
-                >
-                  {isVideoFullscreen ? (
-                    <Minimize2 className="w-4 h-4" />
-                  ) : (
-                    <Maximize2 className="w-4 h-4" />
-                  )}
-                </button>
-              </div>
-
-              {/* Optional Subtle Floating Current-Lyric Subtitle in Fullscreen */}
-              {isVideoFullscreen && inlineLyricsOpen && activeLyricText && (
-                <div className="absolute inset-x-0 bottom-12 flex justify-center px-8 pointer-events-none">
-                  <div className="px-6 py-2.5 rounded-full bg-black/75 backdrop-blur-sm text-white text-lg sm:text-2xl font-bold text-center shadow-2xl max-w-4xl">
-                    {activeLyricText}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      );
-    }
-
-    return (
-      <div
-        className={`w-full ${
-          inlineLyricsOpen ? 'max-w-[340px]' : 'max-w-sm'
-        } aspect-square rounded-xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.65)] bg-gradient-to-br from-emerald-600/80 to-neutral-900 flex items-center justify-center mx-auto`}
-      >
-        {visualUrl ? (
-          <img
-            src={resolveMediaUrl(visualUrl)}
-            alt={currentTrack?.title || 'Cover'}
-            className="w-full h-full object-cover"
-          />
-        ) : (
-          <Disc3 className="w-28 h-28 text-white/85" />
-        )}
-      </div>
-    );
-  };
-
   return (
     <AnimatePresence>
       {isExpandedOpen && currentTrack && (
@@ -462,136 +360,228 @@ export function ExpandedPlayerOverlay({
             </div>
           </div>
 
-          {/* Main Body: Single Centered View OR Resizable 2-Column Split (Media + Synced Lyrics) */}
+          {/* Main Body: Single Persistent Flex Tree so <video> NEVER unmounts on Lyrics Toggle */}
           <div
             onPointerDown={(e) => e.stopPropagation()}
             className={`flex-1 min-h-0 w-full mx-auto px-6 pb-6 flex flex-col justify-between gap-4 relative z-10 ${
               inlineLyricsOpen ? 'max-w-7xl' : 'max-w-4xl'
             }`}
           >
-            {inlineLyricsOpen ? (
+            <div
+              ref={splitContainerRef}
+              className="flex-1 min-h-0 flex flex-col lg:flex-row items-stretch overflow-hidden pt-2"
+            >
+              {/* Persistent Media Pane (Child 0 in both single and split modes) */}
               <div
-                ref={splitContainerRef}
-                className="flex-1 min-h-0 flex flex-col lg:flex-row items-stretch overflow-hidden pt-2"
+                style={{ width: inlineLyricsOpen ? `${videoWidthPct}%` : '100%' }}
+                className={`shrink-0 max-lg:!w-full flex flex-col items-center justify-center transition-[width] duration-150 ${
+                  inlineLyricsOpen ? 'pr-1' : ''
+                }`}
               >
-                {/* Left Column: Video or Cover Art */}
                 <div
-                  style={{ width: `${videoWidthPct}%` }}
-                  className="shrink-0 max-lg:!w-full flex flex-col items-center justify-center pr-1"
+                  ref={videoContainerRef}
+                  onDoubleClick={
+                    mediaMode === 'video' ? handleToggleVideoFullscreen : undefined
+                  }
+                  className={
+                    mediaMode === 'video'
+                      ? `w-full ${
+                          isVideoFullscreen
+                            ? 'h-screen w-screen rounded-none'
+                            : inlineLyricsOpen
+                              ? 'aspect-video max-h-[54vh] rounded-xl'
+                              : 'max-w-3xl aspect-video rounded-xl'
+                        } overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.65)] bg-black flex items-center justify-center relative group`
+                      : `w-full ${
+                          inlineLyricsOpen ? 'max-w-[340px]' : 'max-w-sm'
+                        } aspect-square rounded-xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.65)] bg-gradient-to-br from-emerald-600/80 to-neutral-900 flex items-center justify-center mx-auto`
+                  }
                 >
-                  {renderMediaBox()}
-                  {videoError && (
-                    <p className="mt-2 text-xs text-red-300 bg-red-500/10 px-3 py-1.5 rounded-full">
-                      {videoError}
-                    </p>
+                  {mediaMode === 'video' ? (
+                    videoLoading || !currentTrack.video_url ? (
+                      <div className="flex flex-col items-center gap-2.5 text-neutral-300">
+                        <Loader2
+                          className="w-8 h-8 animate-spin"
+                          style={{ color: 'var(--accent-color)' }}
+                        />
+                        <span className="text-xs font-semibold">
+                          Loading Official Music Video...
+                        </span>
+                      </div>
+                    ) : (
+                      <>
+                        <video
+                          key={currentTrack.id}
+                          ref={registerVideoElement}
+                          src={resolveMediaUrl(currentTrack.video_url)}
+                          playsInline
+                          onClick={togglePlay}
+                          className="w-full h-full object-contain cursor-pointer"
+                        />
+
+                        {/* Hover Video Controls Overlay (Play/Pause + Fullscreen Toggle) */}
+                        <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/80 via-black/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-between pointer-events-none">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              togglePlay();
+                            }}
+                            title={isPlaying ? 'Pause Video' : 'Play Video'}
+                            className="w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center pointer-events-auto cursor-pointer transition-colors"
+                          >
+                            {isPlaying ? (
+                              <Pause className="w-4 h-4 fill-white" />
+                            ) : (
+                              <Play className="w-4 h-4 fill-white ml-0.5" />
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleVideoFullscreen();
+                            }}
+                            title={
+                              isVideoFullscreen ? 'Exit Fullscreen' : 'Fullscreen Video'
+                            }
+                            className="w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center pointer-events-auto cursor-pointer transition-colors"
+                          >
+                            {isVideoFullscreen ? (
+                              <Minimize2 className="w-4 h-4" />
+                            ) : (
+                              <Maximize2 className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
+
+                        {/* Optional Subtle Floating Current-Lyric Subtitle in Fullscreen */}
+                        {isVideoFullscreen && inlineLyricsOpen && activeLyricText && (
+                          <div className="absolute inset-x-0 bottom-12 flex justify-center px-8 pointer-events-none">
+                            <div className="px-6 py-2.5 rounded-full bg-black/75 backdrop-blur-sm text-white text-lg sm:text-2xl font-bold text-center shadow-2xl max-w-4xl">
+                              {activeLyricText}
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )
+                  ) : visualUrl ? (
+                    <img
+                      src={resolveMediaUrl(visualUrl)}
+                      alt={currentTrack.title}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Disc3 className="w-28 h-28 text-white/85" />
                   )}
                 </div>
 
-                {/* Draggable Vertical Resize Handle */}
-                <div
-                  role="separator"
-                  aria-orientation="vertical"
-                  title="Drag to resize Video and Lyrics columns"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setIsDraggingSplit(true);
-                  }}
-                  className="hidden lg:flex w-4 shrink-0 items-center justify-center cursor-col-resize group select-none"
-                >
-                  <div
-                    className={`w-1 h-24 rounded-full transition-colors ${
-                      isDraggingSplit
-                        ? 'bg-[#1DB954]'
-                        : 'bg-white/15 group-hover:bg-white/45'
-                    }`}
-                  />
-                </div>
-
-                {/* Right Column: Auto-Scrolling Click-to-Seek Synced Lyrics */}
-                <div className="flex-1 min-w-0 min-h-0 rounded-xl bg-black/30 backdrop-blur-sm flex flex-col overflow-hidden">
-                  <div className="px-5 py-3 border-b border-white/10 flex items-center justify-between shrink-0">
-                    <span className="text-[11px] font-bold uppercase tracking-widest text-neutral-300">
-                      {parsedLyrics.isSynced ? 'Synced Lyrics' : 'Lyrics'}
-                    </span>
-                    {parsedLyrics.isSynced && (
-                      <span className="text-[11px] text-neutral-400">
-                        Click any line to seek
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex-1 overflow-y-auto dark-scrollbar px-6 py-6">
-                    {fetchingLyrics ? (
-                      <div className="h-full flex flex-col items-center justify-center gap-2 text-neutral-300">
-                        <Loader2
-                          className="w-6 h-6 animate-spin"
-                          style={{ color: 'var(--accent-color)' }}
-                        />
-                        <span className="text-xs font-medium">
-                          Fetching synced lyrics...
-                        </span>
-                      </div>
-                    ) : parsedLyrics.lines.length === 0 ? (
-                      <div className="h-full flex flex-col items-center justify-center gap-2 text-neutral-400 text-center">
-                        <Mic2 className="w-7 h-7 opacity-60" />
-                        <p className="text-sm font-medium">
-                          No lyrics available for this track yet.
-                        </p>
-                      </div>
-                    ) : parsedLyrics.isSynced ? (
-                      <div className="space-y-3.5 py-8">
-                        {parsedLyrics.lines.map((line, idx) => {
-                          const isActive = idx === activeLyricIdx;
-                          const isPast = idx < activeLyricIdx;
-                          return (
-                            <button
-                              key={`${line.timeSec}-${idx}`}
-                              ref={isActive ? activeLyricRef : undefined}
-                              type="button"
-                              onClick={() => {
-                                if (line.timeSec !== null) {
-                                  seek(line.timeSec);
-                                }
-                              }}
-                              className={`block w-full text-left text-lg sm:text-2xl font-bold leading-snug transition-all duration-200 cursor-pointer hover:text-white ${
-                                isActive
-                                  ? 'text-white scale-[1.01] origin-left'
-                                  : isPast
-                                    ? 'text-white/35'
-                                    : 'text-white/55'
-                              }`}
-                            >
-                              {line.text}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="space-y-3 py-2">
-                        {parsedLyrics.lines.map((line, idx) => (
-                          <p
-                            key={idx}
-                            className="text-base sm:text-xl font-bold text-white/85 leading-relaxed"
-                          >
-                            {line.text}
-                          </p>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="flex-1 min-h-0 flex flex-col items-center justify-center">
-                {renderMediaBox()}
                 {videoError && (
-                  <p className="mt-3 text-xs text-red-300 bg-red-500/10 px-3 py-1.5 rounded-full">
+                  <p className="mt-2 text-xs text-red-300 bg-red-500/10 px-3 py-1.5 rounded-full">
                     {videoError}
                   </p>
                 )}
               </div>
-            )}
+
+              {/* Sibling Resize Handle + Synced Lyrics Pane */}
+              {inlineLyricsOpen && (
+                <>
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    title="Drag to resize Video and Lyrics columns"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsDraggingSplit(true);
+                    }}
+                    className="hidden lg:flex w-4 shrink-0 items-center justify-center cursor-col-resize group select-none"
+                  >
+                    <div
+                      className={`w-1 h-24 rounded-full transition-colors ${
+                        isDraggingSplit
+                          ? 'bg-[#1DB954]'
+                          : 'bg-white/15 group-hover:bg-white/45'
+                      }`}
+                    />
+                  </div>
+
+                  <div className="flex-1 min-w-0 min-h-0 rounded-xl bg-black/30 backdrop-blur-sm flex flex-col overflow-hidden">
+                    <div className="px-5 py-3 border-b border-white/10 flex items-center justify-between shrink-0">
+                      <span className="text-[11px] font-bold uppercase tracking-widest text-neutral-300">
+                        {parsedLyrics.isSynced ? 'Synced Lyrics' : 'Lyrics'}
+                      </span>
+                      {parsedLyrics.isSynced && (
+                        <span className="text-[11px] text-neutral-400">
+                          Click any line to seek
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex-1 overflow-y-auto dark-scrollbar px-6 py-6">
+                      {fetchingLyrics ? (
+                        <div className="h-full flex flex-col items-center justify-center gap-2 text-neutral-300">
+                          <Loader2
+                            className="w-6 h-6 animate-spin"
+                            style={{ color: 'var(--accent-color)' }}
+                          />
+                          <span className="text-xs font-medium">
+                            Fetching synced lyrics...
+                          </span>
+                        </div>
+                      ) : parsedLyrics.lines.length === 0 ? (
+                        <div className="h-full flex flex-col items-center justify-center gap-2 text-neutral-400 text-center">
+                          <Mic2 className="w-7 h-7 opacity-60" />
+                          <p className="text-sm font-medium">
+                            No lyrics available for this track yet.
+                          </p>
+                        </div>
+                      ) : parsedLyrics.isSynced ? (
+                        <div className="space-y-3.5 py-8">
+                          {parsedLyrics.lines.map((line, idx) => {
+                            const isActive = idx === activeLyricIdx;
+                            const isPast = idx < activeLyricIdx;
+                            return (
+                              <button
+                                key={`${line.timeSec}-${idx}`}
+                                ref={isActive ? activeLyricRef : undefined}
+                                type="button"
+                                onClick={() => {
+                                  if (line.timeSec !== null) {
+                                    seek(line.timeSec);
+                                  }
+                                }}
+                                className={`block w-full text-left text-lg sm:text-2xl font-bold leading-snug transition-all duration-200 cursor-pointer hover:text-white ${
+                                  isActive
+                                    ? 'text-white scale-[1.01] origin-left'
+                                    : isPast
+                                      ? 'text-white/35'
+                                      : 'text-white/55'
+                                }`}
+                              >
+                                {line.text}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="space-y-3 py-2">
+                          {parsedLyrics.lines.map((line, idx) => (
+                            <p
+                              key={idx}
+                              className="text-base sm:text-xl font-bold text-white/85 leading-relaxed"
+                            >
+                              {line.text}
+                            </p>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
 
             {/* Shared Bottom Transport & Waveform Dock */}
             <div className="w-full max-w-3xl mx-auto shrink-0 space-y-3.5">

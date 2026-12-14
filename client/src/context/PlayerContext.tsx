@@ -8,11 +8,80 @@ import {
   type ReactNode,
 } from 'react';
 import { api, resolveMediaUrl } from '../api/client';
-import type { Track } from '../types/music';
+import type {
+  JamSession,
+  MixEqMode,
+  MixTransitionConfig,
+  MixTransitionPreset,
+  MixVolumeCurve,
+  Track,
+} from '../types/music';
 import { extractDominantColor } from '../utils/ambientColor';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 export type MediaMode = 'audio' | 'video';
+
+const TRANSITIONS_STORAGE_KEY = 'sonic_stream_mix_transitions';
+const PRIVATE_SESSION_KEY = 'sonic_stream_private_session';
+
+export const DEFAULT_TRANSITION_CONFIG: MixTransitionConfig = {
+  preset: 'Auto',
+  durationSec: 6,
+  volumeCurve: 'Smooth crossfade',
+  eqMode: 'None',
+  isCustom: false,
+};
+
+export function buildTransitionPairKey(fromTrack: Track, toTrack: Track): string {
+  const fromId = fromTrack.spotify_id || String(fromTrack.id);
+  const toId = toTrack.spotify_id || String(toTrack.id);
+  return `${fromId}->${toId}`;
+}
+
+export function computeCrossfadeGains(
+  progress: number,
+  preset: MixTransitionPreset,
+  volumeCurve: MixVolumeCurve
+): [number, number] {
+  const p = Math.max(0, Math.min(1, progress));
+  if (volumeCurve === 'Hard cut') {
+    return p < 0.85 ? [1, 0] : [Math.max(0, (1 - p) / 0.15), Math.min(1, (p - 0.85) / 0.15)];
+  }
+  if (volumeCurve === 'Overlap') {
+    const outG = p <= 0.45 ? 1 : Math.max(0, 1 - (p - 0.45) / 0.55);
+    const inG = p >= 0.55 ? 1 : Math.min(1, p / 0.55);
+    return [outG, inG];
+  }
+  if (preset === 'Fade') {
+    return [1 - p, p * p];
+  }
+  if (preset === 'Rise') {
+    return [Math.pow(1 - p, 1.5), Math.sqrt(p)];
+  }
+  if (preset === 'Blend') {
+    return [Math.cos(p * Math.PI * 0.5), Math.sin(p * Math.PI * 0.5)];
+  }
+  return [Math.cos(p * Math.PI * 0.5), Math.sin(p * Math.PI * 0.5)];
+}
+
+function readStoredTransitions(): Record<string, MixTransitionConfig> {
+  try {
+    const raw = localStorage.getItem(TRANSITIONS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function readStoredPrivateSession(): boolean {
+  try {
+    return localStorage.getItem(PRIVATE_SESSION_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 export const EQ_BANDS = [
   { freq: 60, label: '60Hz', type: 'lowshelf' as BiquadFilterType },
@@ -57,6 +126,16 @@ interface PlayerContextValue {
   contextLabel: string;
   isExpandedOpen: boolean;
   isQueueOpen: boolean;
+  queueInitialTab: 'queue' | 'recent';
+  isPrivateSession: boolean;
+  transitionsMap: Record<string, MixTransitionConfig>;
+  editingTransition: {
+    pairKey: string;
+    fromTrack: Track;
+    toTrack: Track;
+  } | null;
+  activeJam: JamSession | null;
+  isJamPanelOpen: boolean;
   playTrack: (track: Track, contextList?: Track[], label?: string) => void;
   togglePlay: () => void;
   seek: (seconds: number) => void;
@@ -81,7 +160,18 @@ interface PlayerContextValue {
   clearUserQueue: () => void;
   stopAndDismiss: () => void;
   setExpandedOpen: (open: boolean) => void;
-  setQueueOpen: (open: boolean) => void;
+  setQueueOpen: (open: boolean, tab?: 'queue' | 'recent') => void;
+  setPrivateSession: (enabled: boolean) => void;
+  getTransitionForPair: (fromTrack: Track, toTrack: Track) => MixTransitionConfig;
+  saveTransitionForPair: (pairKey: string, config: MixTransitionConfig) => void;
+  resetTransitionForPair: (pairKey: string) => void;
+  setEditingTransition: (
+    payload: { pairKey: string; fromTrack: Track; toTrack: Track } | null
+  ) => void;
+  startJamSession: (hostName?: string, contextTitle?: string) => Promise<JamSession>;
+  joinJamSession: (code: string, guestName?: string) => Promise<JamSession>;
+  leaveJamSession: () => void;
+  setJamPanelOpen: (open: boolean) => void;
   updateTrackLiked: (trackId: number, liked: boolean) => void;
   updateTrackLyrics: (trackId: number, lyrics: string) => void;
   syncCachedTrack: (resolvedTrack: Track, spotifyId?: string) => void;
@@ -99,6 +189,10 @@ function tracksMatch(a: Track, b: Track, spotifyId?: string): boolean {
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const decksRef = useRef<[HTMLAudioElement | null, HTMLAudioElement | null]>([null, null]);
+  const deckFadeFactorsRef = useRef<[number, number]>([1, 1]);
+  const deckBassFiltersRef = useRef<
+    [BiquadFilterNode | null, BiquadFilterNode | null]
+  >([null, null]);
   const activeDeckIdxRef = useRef<0 | 1>(0);
   const crossfadeRafRef = useRef<number | null>(null);
   const isCrossfadingRef = useRef<boolean>(false);
@@ -150,7 +244,35 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [contextQueue, setContextQueue] = useState<Track[]>([]);
   const [contextLabel, setContextLabel] = useState('Library');
   const [isExpandedOpen, setExpandedOpen] = useState(false);
-  const [isQueueOpen, setQueueOpen] = useState(false);
+  const [isQueueOpen, setQueueOpenState] = useState(false);
+  const [queueInitialTab, setQueueInitialTab] = useState<'queue' | 'recent'>('queue');
+  const [isPrivateSession, setIsPrivateSessionState] = useState<boolean>(
+    readStoredPrivateSession
+  );
+  const [transitionsMap, setTransitionsMap] = useState<
+    Record<string, MixTransitionConfig>
+  >(readStoredTransitions);
+  const [editingTransition, setEditingTransition] = useState<{
+    pairKey: string;
+    fromTrack: Track;
+    toTrack: Track;
+  } | null>(null);
+  const [activeJam, setActiveJam] = useState<JamSession | null>(null);
+  const [isJamPanelOpen, setJamPanelOpen] = useState(false);
+
+  const setQueueOpen = useCallback((open: boolean, tab?: 'queue' | 'recent') => {
+    if (tab) setQueueInitialTab(tab);
+    setQueueOpenState(open);
+  }, []);
+
+  const setPrivateSession = useCallback((enabled: boolean) => {
+    setIsPrivateSessionState(enabled);
+    try {
+      localStorage.setItem(PRIVATE_SESSION_KEY, String(enabled));
+    } catch {
+      // Ignore storage errors.
+    }
+  }, []);
 
   const stateRef = useRef({
     currentTrack,
@@ -169,6 +291,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     mediaMode,
     userQueue,
     contextQueue,
+    isPrivateSession,
+    transitionsMap,
   });
   stateRef.current = {
     currentTrack,
@@ -187,6 +311,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     mediaMode,
     userQueue,
     contextQueue,
+    isPrivateSession,
+    transitionsMap,
   };
 
   useEffect(() => {
@@ -201,6 +327,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     return decksRef.current[activeDeckIdxRef.current];
   }, []);
 
+  const applyEffectiveDeckVolumes = useCallback(
+    (overrideMasterVol?: number) => {
+      const masterVol =
+        overrideMasterVol !== undefined ? overrideMasterVol : stateRef.current.volume;
+      const muted = stateRef.current.isMuted || masterVol === 0;
+      ([0, 1] as const).forEach((idx) => {
+        const deck = decksRef.current[idx];
+        if (deck) {
+          const factor = Math.max(0, Math.min(1, deckFadeFactorsRef.current[idx]));
+          deck.volume = Math.max(0, Math.min(1, masterVol * factor));
+          deck.muted = muted;
+        }
+      });
+    },
+    []
+  );
+
   const cancelCrossfade = useCallback(() => {
     if (crossfadeRafRef.current !== null) {
       cancelAnimationFrame(crossfadeRafRef.current);
@@ -209,17 +352,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const activeIdx = activeDeckIdxRef.current;
     const inactiveIdx: 0 | 1 = activeIdx === 0 ? 1 : 0;
     const inactiveDeck = decksRef.current[inactiveIdx];
-    const activeDeck = decksRef.current[activeIdx];
+    deckFadeFactorsRef.current = [1, 1];
+    for (const bf of deckBassFiltersRef.current) {
+      if (bf) bf.gain.value = 0;
+    }
     if (inactiveDeck) {
       inactiveDeck.pause();
       inactiveDeck.currentTime = 0;
-      inactiveDeck.volume = stateRef.current.volume;
     }
-    if (activeDeck) {
-      activeDeck.volume = stateRef.current.volume;
-    }
+    applyEffectiveDeckVolumes();
     isCrossfadingRef.current = false;
-  }, []);
+  }, [applyEffectiveDeckVolumes]);
 
   const pauseAllAudioDecks = useCallback(() => {
     cancelCrossfade();
@@ -268,8 +411,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         if (deck && !sourceNodesRef.current[idx]) {
           try {
             const srcNode = ctx.createMediaElementSource(deck);
-            srcNode.connect(headFilter);
+            const bassFilter = ctx.createBiquadFilter();
+            bassFilter.type = 'lowshelf';
+            bassFilter.frequency.value = 180;
+            bassFilter.gain.value = 0;
+            srcNode.connect(bassFilter);
+            bassFilter.connect(headFilter);
             sourceNodesRef.current[idx] = srcNode;
+            deckBassFiltersRef.current[idx] = bassFilter;
           } catch {
             // Ignore if already bound.
           }
@@ -297,7 +446,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const recordTrackHistory = useCallback((track: Track) => {
-    if (track.id <= 0) return;
+    if (track.id <= 0 || stateRef.current.isPrivateSession) return;
     setRecentlyPlayed((prev) =>
       [track, ...prev.filter((t) => t.id !== track.id)].slice(0, 30)
     );
@@ -447,9 +596,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
 
       const src = resolveMediaUrl(track.file_url);
+      deckFadeFactorsRef.current = [1, 1];
       activeAudio.src = src;
-      activeAudio.volume = stateRef.current.volume;
-      activeAudio.muted = stateRef.current.isMuted;
+      applyEffectiveDeckVolumes();
       activeAudio.playbackRate = stateRef.current.playbackRate;
       activeAudio.load();
       setCurrentTrack(track);
@@ -597,6 +746,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const startDualDeckCrossfade = useCallback(
     (remainingSec: number) => {
       if (isCrossfadingRef.current || mediaModeRef.current !== 'audio') return;
+      const currentActive = stateRef.current.currentTrack;
       const { next, consumedUserQueue } = resolveNextFromQueues();
       if (!next) return;
 
@@ -605,6 +755,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         prefetchTrackIfNeeded(next);
         return;
       }
+
+      const pairConfig: MixTransitionConfig =
+        currentActive
+          ? stateRef.current.transitionsMap[
+              buildTransitionPairKey(currentActive, next)
+            ] || {
+              ...DEFAULT_TRANSITION_CONFIG,
+              durationSec: stateRef.current.crossfadeSec || 6,
+            }
+          : {
+              ...DEFAULT_TRANSITION_CONFIG,
+              durationSec: stateRef.current.crossfadeSec || 6,
+            };
 
       const outIdx = activeDeckIdxRef.current;
       const inIdx: 0 | 1 = outIdx === 0 ? 1 : 0;
@@ -622,10 +785,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       crossfadeTriggeredRef.current = false;
       activeDeckIdxRef.current = inIdx;
 
+      deckFadeFactorsRef.current[outIdx] = 1;
+      deckFadeFactorsRef.current[inIdx] = 0;
+
       inDeck.src = resolveMediaUrl(next.file_url);
-      inDeck.muted = stateRef.current.isMuted;
       inDeck.playbackRate = stateRef.current.playbackRate;
-      inDeck.volume = 0;
+      applyEffectiveDeckVolumes();
       inDeck.load();
 
       setCurrentTrack(next);
@@ -646,11 +811,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           cancelCrossfade();
         });
 
-      const fadeDurationMs = Math.max(
-        1500,
-        Math.min(stateRef.current.crossfadeSec || 6, remainingSec) * 1000
-      );
+      const targetSec = Math.max(2, Math.min(12, pairConfig.durationSec || 6));
+      const fadeDurationMs = Math.max(1200, Math.min(targetSec, remainingSec) * 1000);
       const startTs = performance.now();
+      const useBassSwap: MixEqMode = pairConfig.eqMode;
 
       const step = (now: number) => {
         if (!isCrossfadingRef.current || mediaModeRef.current !== 'audio') {
@@ -658,19 +822,35 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           return;
         }
         const progress = Math.min(1, (now - startTs) / fadeDurationMs);
-        // Smooth equal-power cosine/sine crossfade curve
-        const outGain = Math.cos(progress * Math.PI * 0.5);
-        const inGain = Math.sin(progress * Math.PI * 0.5);
-        const baseVol = stateRef.current.volume;
+        const [outGain, inGain] = computeCrossfadeGains(
+          progress,
+          pairConfig.preset,
+          pairConfig.volumeCurve
+        );
 
-        outDeck.volume = Math.max(0, Math.min(1, baseVol * outGain));
-        inDeck.volume = Math.max(0, Math.min(1, baseVol * inGain));
+        deckFadeFactorsRef.current[outIdx] = outGain;
+        deckFadeFactorsRef.current[inIdx] = inGain;
+        applyEffectiveDeckVolumes();
+
+        if (useBassSwap === 'Center bass swap') {
+          const outBass = deckBassFiltersRef.current[outIdx];
+          const inBass = deckBassFiltersRef.current[inIdx];
+          if (outBass) {
+            outBass.gain.value = progress < 0.5 ? -10 * (progress * 2) : -10;
+          }
+          if (inBass) {
+            inBass.gain.value = progress < 0.5 ? -10 : -10 * (1 - (progress - 0.5) * 2);
+          }
+        }
 
         if (progress >= 1) {
           outDeck.pause();
           outDeck.currentTime = 0;
-          outDeck.volume = baseVol;
-          inDeck.volume = baseVol;
+          deckFadeFactorsRef.current = [1, 1];
+          for (const bf of deckBassFiltersRef.current) {
+            if (bf) bf.gain.value = 0;
+          }
+          applyEffectiveDeckVolumes();
           isCrossfadingRef.current = false;
           crossfadeRafRef.current = null;
           return;
@@ -681,6 +861,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       crossfadeRafRef.current = requestAnimationFrame(step);
     },
     [
+      applyEffectiveDeckVolumes,
       cancelCrossfade,
       ensureAudioGraph,
       pauseAllAudioDecks,
@@ -717,15 +898,25 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
         if (mixOn && dur > 15 && rep !== 'one') {
           const remaining = dur - time;
+          const upcoming = peekNextTrack();
+          const activeTr = stateRef.current.currentTrack;
+          const pairCfg =
+            activeTr && upcoming
+              ? stateRef.current.transitionsMap[
+                  buildTransitionPairKey(activeTr, upcoming)
+                ]
+              : undefined;
+          const effectiveCf = pairCfg ? pairCfg.durationSec : cfSec;
+
           // Pre-fetch uncached Spotify track ~18s ahead so crossfade is gapless
-          if (remaining <= 18 && remaining > cfSec) {
-            prefetchTrackIfNeeded(peekNextTrack());
+          if (remaining <= 18 && remaining > effectiveCf) {
+            prefetchTrackIfNeeded(upcoming);
           }
           // Trigger genuine Dual-Deck A/B crossfade
           if (
-            cfSec > 0 &&
-            dur > cfSec + 3 &&
-            remaining <= cfSec &&
+            effectiveCf > 0 &&
+            dur > effectiveCf + 3 &&
+            remaining <= effectiveCf &&
             remaining > 0.4 &&
             !isCrossfadingRef.current &&
             !crossfadeTriggeredRef.current
@@ -907,29 +1098,24 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [cancelCrossfade, getActiveAudio]
   );
 
-  const setVolume = useCallback((vol: number) => {
-    const clamped = Math.max(0, Math.min(1, vol));
-    setVolumeState(clamped);
-    if (clamped > 0) {
-      setIsMuted(false);
-    }
-    if (!isCrossfadingRef.current) {
-      for (const deck of decksRef.current) {
-        if (deck) {
-          deck.volume = clamped;
-          deck.muted = clamped === 0;
-        }
+  const setVolume = useCallback(
+    (vol: number) => {
+      const clamped = Math.max(0, Math.min(1, vol));
+      setVolumeState(clamped);
+      stateRef.current.volume = clamped;
+      if (clamped > 0) {
+        setIsMuted(false);
+        stateRef.current.isMuted = false;
       }
-    } else {
-      for (const deck of decksRef.current) {
-        if (deck) deck.muted = clamped === 0;
+      // Multiply master volume by each deck's dedicated fade factor without overwriting active ramps
+      applyEffectiveDeckVolumes(clamped);
+      if (videoElRef.current) {
+        videoElRef.current.volume = clamped;
+        videoElRef.current.muted = clamped === 0;
       }
-    }
-    if (videoElRef.current) {
-      videoElRef.current.volume = clamped;
-      videoElRef.current.muted = clamped === 0;
-    }
-  }, []);
+    },
+    [applyEffectiveDeckVolumes]
+  );
 
   const toggleMute = useCallback(() => {
     setIsMuted((prev) => {
@@ -1494,6 +1680,100 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
+  const getTransitionForPair = useCallback(
+    (fromTrack: Track, toTrack: Track): MixTransitionConfig => {
+      const key = buildTransitionPairKey(fromTrack, toTrack);
+      return (
+        transitionsMap[key] || {
+          ...DEFAULT_TRANSITION_CONFIG,
+          durationSec: crossfadeSec || 6,
+        }
+      );
+    },
+    [transitionsMap, crossfadeSec]
+  );
+
+  const saveTransitionForPair = useCallback(
+    (pairKey: string, config: MixTransitionConfig) => {
+      setTransitionsMap((prev) => {
+        const next = { ...prev, [pairKey]: { ...config, isCustom: true } };
+        try {
+          localStorage.setItem(TRANSITIONS_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore storage errors.
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const resetTransitionForPair = useCallback((pairKey: string) => {
+    setTransitionsMap((prev) => {
+      const next = { ...prev };
+      delete next[pairKey];
+      try {
+        localStorage.setItem(TRANSITIONS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors.
+      }
+      return next;
+    });
+  }, []);
+
+  const startJamSession = useCallback(
+    async (hostName?: string, contextTitle?: string): Promise<JamSession> => {
+      const upcoming = [
+        ...stateRef.current.userQueue,
+        ...stateRef.current.contextQueue,
+      ].slice(0, 20);
+      const { session } = await api.createJam({
+        hostName,
+        contextTitle,
+        currentTrack: stateRef.current.currentTrack,
+        isPlaying: stateRef.current.isPlaying,
+        currentTime: stateRef.current.currentTime,
+        queue: upcoming,
+      });
+      setActiveJam(session);
+      setJamPanelOpen(true);
+      setEditingTransition(null);
+      return session;
+    },
+    []
+  );
+
+  const joinJamSession = useCallback(
+    async (code: string, guestName?: string): Promise<JamSession> => {
+      const { session } = await api.getJam(code, guestName || 'Guest');
+      setActiveJam(session);
+      setJamPanelOpen(true);
+      setEditingTransition(null);
+      return session;
+    },
+    []
+  );
+
+  const leaveJamSession = useCallback(() => {
+    setActiveJam(null);
+    setJamPanelOpen(false);
+  }, []);
+
+  // Auto-sync active Jam session when track or play state changes
+  useEffect(() => {
+    if (!activeJam) return;
+    const upcoming = [...userQueue, ...contextQueue].slice(0, 20);
+    api
+      .syncJam(activeJam.code, {
+        currentTrack,
+        isPlaying,
+        currentTime: Math.floor(currentTime),
+        queue: upcoming,
+      })
+      .then(({ session }) => setActiveJam(session))
+      .catch(() => {});
+  }, [activeJam?.code, currentTrack?.id, isPlaying]);
+
   const registerLikeHandler = useCallback(
     (handler: ((track: Track) => void) | null) => {
       likeHandlerRef.current = handler;
@@ -1530,6 +1810,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         contextLabel,
         isExpandedOpen,
         isQueueOpen,
+        queueInitialTab,
+        isPrivateSession,
+        transitionsMap,
+        editingTransition,
+        activeJam,
+        isJamPanelOpen,
         playTrack,
         togglePlay,
         seek,
@@ -1555,6 +1841,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         stopAndDismiss,
         setExpandedOpen,
         setQueueOpen,
+        setPrivateSession,
+        getTransitionForPair,
+        saveTransitionForPair,
+        resetTransitionForPair,
+        setEditingTransition,
+        startJamSession,
+        joinJamSession,
+        leaveJamSession,
+        setJamPanelOpen,
         updateTrackLiked,
         updateTrackLyrics,
         syncCachedTrack,

@@ -1,15 +1,33 @@
-import { Disc3, X } from 'lucide-react';
+import { Disc3, Radio, X } from 'lucide-react';
 import { resolveMediaUrl } from '../api/client';
 import { usePlayer } from '../context/PlayerContext';
+import { JamSessionPanel } from './JamSessionPanel';
+import { TransitionEditorPanel } from './TransitionEditorPanel';
 
 interface RightSidebarProps {
   width: number;
+  currentUserName: string;
   onClose: () => void;
   onOpenLyrics: () => void;
+  onShowToast: (msg: string) => void;
 }
 
-export function RightSidebar({ width, onClose, onOpenLyrics }: RightSidebarProps) {
-  const { currentTrack, ambientColor } = usePlayer();
+export function RightSidebar({
+  width,
+  currentUserName,
+  onClose,
+  onOpenLyrics,
+  onShowToast,
+}: RightSidebarProps) {
+  const {
+    currentTrack,
+    ambientColor,
+    editingTransition,
+    activeJam,
+    isJamPanelOpen,
+    setJamPanelOpen,
+  } = usePlayer();
+
   const visualUrl = currentTrack?.canvas_gif_url || currentTrack?.cover_url || '';
   const lyricsLines = currentTrack?.lyrics
     ? currentTrack.lyrics
@@ -23,6 +41,31 @@ export function RightSidebar({ width, onClose, onOpenLyrics }: RightSidebarProps
         'live lyrics & waveform data.',
       ];
 
+  if (editingTransition) {
+    return (
+      <aside
+        style={{ width }}
+        className="shrink-0 bg-[#121212] rounded-lg flex flex-col overflow-hidden"
+      >
+        <TransitionEditorPanel onSaved={onShowToast} />
+      </aside>
+    );
+  }
+
+  if (isJamPanelOpen) {
+    return (
+      <aside
+        style={{ width }}
+        className="shrink-0 bg-[#121212] rounded-lg flex flex-col overflow-hidden"
+      >
+        <JamSessionPanel
+          currentUserName={currentUserName}
+          onShowToast={onShowToast}
+        />
+      </aside>
+    );
+  }
+
   return (
     <aside
       style={{ width }}
@@ -31,14 +74,27 @@ export function RightSidebar({ width, onClose, onOpenLyrics }: RightSidebarProps
       {/* Header */}
       <div className="px-4 py-3.5 flex items-center justify-between gap-2 shrink-0">
         <span className="text-sm font-bold text-white truncate">Now Playing</span>
-        <button
-          type="button"
-          onClick={onClose}
-          title="Close Now Playing"
-          className="w-7 h-7 rounded-full hover:bg-[#1f1f1f] text-neutral-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          {activeJam && (
+            <button
+              type="button"
+              onClick={() => setJamPanelOpen(true)}
+              title={`Open Live Jam (${activeJam.code})`}
+              className="px-2.5 h-7 rounded-full bg-[#1DB954]/20 text-[#1DB954] text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <Radio className="w-3 h-3 animate-pulse" />
+              <span>{activeJam.code}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            title="Close Now Playing"
+            className="w-7 h-7 rounded-full hover:bg-[#1f1f1f] text-neutral-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       {/* Scrollable Body */}

@@ -4,7 +4,7 @@ const path = require('path');
 const { promisify } = require('util');
 const express = require('express');
 const multer = require('multer');
-const { UPLOADS_ROOT, all, get, run } = require('../db');
+const { UPLOADS_ROOT, all, get, run, extractPrimaryArtist } = require('../db');
 const { optionalAuth, requireAuth } = require('../middleware/auth');
 
 const execFileAsync = promisify(execFile);
@@ -80,8 +80,10 @@ router.get('/search', optionalAuth, async (req, res) => {
     const [tracks, artists, albums, playlists] = await Promise.all([
       all(
         `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
-                t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count, t.created_at,
-                ar.name AS artist_name,
+                t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+                t.artist_credit, t.created_at,
+                COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
+                ar.name AS primary_artist_name,
                 al.title AS album_title,
                 CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
          FROM tracks t
@@ -91,10 +93,11 @@ router.get('/search', optionalAuth, async (req, res) => {
          WHERE t.title LIKE ? COLLATE NOCASE
             OR t.genre LIKE ? COLLATE NOCASE
             OR ar.name LIKE ? COLLATE NOCASE
+            OR t.artist_credit LIKE ? COLLATE NOCASE
             OR al.title LIKE ? COLLATE NOCASE
          ORDER BY t.play_count DESC, t.id DESC
          LIMIT 30`,
-        [userId, pattern, pattern, pattern, pattern]
+        [userId, pattern, pattern, pattern, pattern, pattern]
       ),
       all(
         `SELECT id, name, avatar_url, bio
@@ -160,9 +163,10 @@ router.post(
         path.extname(audioFile.originalname)
       );
       const title = rawTitle || fallbackTitle || 'Untitled Track';
-      const artistName =
+      const fullArtistCredit =
         (typeof req.body.artist_name === 'string' && req.body.artist_name.trim()) ||
         'Independent Artist';
+      const primaryArtistName = extractPrimaryArtist(fullArtistCredit);
       const albumTitle =
         typeof req.body.album_title === 'string' ? req.body.album_title.trim() : '';
       const genre = typeof req.body.genre === 'string' ? req.body.genre.trim() : '';
@@ -177,12 +181,12 @@ router.post(
 
       let artist = await get(
         'SELECT id FROM artists WHERE name = ? COLLATE NOCASE',
-        [artistName]
+        [primaryArtistName]
       );
       if (!artist) {
         const artistRes = await run(
           'INSERT INTO artists (name, avatar_url, bio) VALUES (?, ?, ?)',
-          [artistName, '', '']
+          [primaryArtistName, '', '']
         );
         artist = { id: artistRes.lastID };
       }
@@ -205,15 +209,28 @@ router.post(
 
       const insertRes = await run(
         `INSERT INTO tracks
-          (title, artist_id, album_id, file_url, cover_url, canvas_gif_url, duration_sec, genre, lyrics)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [title, artist.id, albumId, fileUrl, coverUrl, canvasGifUrl, durationSec, genre, lyrics]
+          (title, artist_id, album_id, file_url, cover_url, canvas_gif_url, duration_sec, genre, lyrics, artist_credit)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          title,
+          artist.id,
+          albumId,
+          fileUrl,
+          coverUrl,
+          canvasGifUrl,
+          durationSec,
+          genre,
+          lyrics,
+          fullArtistCredit,
+        ]
       );
 
       const created = await get(
         `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
-                t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count, t.created_at,
-                ar.name AS artist_name,
+                t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+                t.artist_credit, t.created_at,
+                COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
+                ar.name AS primary_artist_name,
                 al.title AS album_title
          FROM tracks t
          LEFT JOIN artists ar ON ar.id = t.artist_id

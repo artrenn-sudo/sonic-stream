@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AnimatePresence, Reorder, motion } from 'framer-motion';
 import { Disc3, GripVertical, Play, Trash2, X } from 'lucide-react';
 import { resolveMediaUrl } from '../api/client';
@@ -12,6 +12,7 @@ export function QueuePanel() {
     contextQueue,
     contextLabel,
     isQueueOpen,
+    queueInitialTab,
     setQueueOpen,
     playTrack,
     reorderUserQueue,
@@ -20,6 +21,12 @@ export function QueuePanel() {
   } = usePlayer();
 
   const [activeTab, setActiveTab] = useState<'queue' | 'recent'>('queue');
+
+  useEffect(() => {
+    if (isQueueOpen) {
+      setActiveTab(queueInitialTab);
+    }
+  }, [isQueueOpen, queueInitialTab]);
 
   const currentIdx = currentTrack
     ? contextQueue.findIndex((t) => t.id === currentTrack.id)

@@ -44,6 +44,8 @@ let inFlightToken = null;
 
 const artistProfileCache = new Map();
 const ARTIST_CACHE_TTL_MS = 10 * 60 * 1000;
+const homeFeedCache = new Map();
+const HOME_FEED_TTL_MS = 5 * 60 * 1000;
 
 function getCredentials() {
   loadServerEnv();
@@ -336,9 +338,189 @@ async function getSpotifyArtistProfile(spotifyId) {
     }
   }
 
-  const profileData = { artist, topTracks, albums, singles };
+  const relatedArtists = await fetchRelatedSpotifyArtists(
+    cleanId,
+    artist.name,
+    artist.genres
+  );
+
+  const profileData = { artist, topTracks, albums, singles, relatedArtists };
   artistProfileCache.set(cleanId, { timestamp: Date.now(), data: profileData });
   return profileData;
+}
+
+async function fetchRelatedSpotifyArtists(spotifyId, artistName, genres = []) {
+  const results = [];
+  const seenIds = new Set([spotifyId]);
+  const normSelf = normalizeName(artistName);
+
+  // Try official endpoint quietly first, then fall back to genre/style artist search
+  try {
+    const token = await getAccessToken();
+    const relRes = await fetch(
+      `https://api.spotify.com/v1/artists/${encodeURIComponent(spotifyId)}/related-artists`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(6000),
+      }
+    );
+    if (relRes.ok) {
+      const relData = await relRes.json();
+      for (const item of relData.artists || []) {
+        const mapped = mapSpotifyArtist(item);
+        if (!seenIds.has(mapped.spotify_id) && normalizeName(mapped.name) !== normSelf) {
+          seenIds.add(mapped.spotify_id);
+          results.push(mapped);
+          if (results.length >= 8) return results;
+        }
+      }
+    }
+  } catch {
+    // Fall back to genre search below.
+  }
+
+  const fallbackQuery =
+    Array.isArray(genres) && genres.length > 0 ? genres[0] : artistName || 'Pop';
+  try {
+    const searchData = await spotifyGet(
+      `/search?q=${encodeURIComponent(fallbackQuery)}&type=artist&market=US&limit=10`
+    );
+    for (const item of searchData.artists?.items || []) {
+      const mapped = mapSpotifyArtist(item);
+      if (
+        mapped.spotify_id &&
+        !seenIds.has(mapped.spotify_id) &&
+        normalizeName(mapped.name) !== normSelf
+      ) {
+        seenIds.add(mapped.spotify_id);
+        results.push(mapped);
+        if (results.length >= 8) break;
+      }
+    }
+  } catch {
+    // Return partial or empty array gracefully.
+  }
+
+  return results;
+}
+
+async function getSpotifyRecommendations(seedQuery, excludeTitles = [], limit = 6) {
+  const { configured } = getCredentials();
+  if (!configured) return [];
+  const excluded = new Set(excludeTitles.map((t) => normalizeName(t)));
+  const safeQuery = String(seedQuery || '').trim() || 'Top Hits';
+
+  const pages = await Promise.allSettled([
+    spotifyGet(
+      `/search?q=${encodeURIComponent(safeQuery)}&type=track&market=US&limit=10&offset=0`
+    ),
+    spotifyGet(
+      `/search?q=${encodeURIComponent(safeQuery)}&type=track&market=US&limit=10&offset=10`
+    ),
+  ]);
+
+  const out = [];
+  for (const p of pages) {
+    if (p.status !== 'fulfilled') continue;
+    for (const raw of p.value.tracks?.items || []) {
+      const mapped = mapSpotifyTrack(raw);
+      const norm = normalizeName(mapped.title);
+      if (!norm || excluded.has(norm)) continue;
+      excluded.add(norm);
+      out.push(mapped);
+      if (out.length >= limit) return out;
+    }
+  }
+  return out;
+}
+
+async function getPersonalizedHomeFeed(rawGenres = []) {
+  const { configured } = getCredentials();
+  const cleanGenres = rawGenres
+    .map((g) => String(g || '').trim())
+    .filter(Boolean)
+    .slice(0, 5);
+  const activeGenres =
+    cleanGenres.length > 0 ? cleanGenres : ['Pop', 'K-Pop', 'R&B', 'Hip-Hop'];
+
+  if (!configured) {
+    return {
+      configured: false,
+      genres: activeGenres,
+      topHits: [],
+      recommendedMixes: [],
+      popularArtists: [],
+    };
+  }
+
+  const cacheKey = activeGenres.map((g) => g.toLowerCase()).join('|');
+  const cached = homeFeedCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < HOME_FEED_TTL_MS) {
+    return cached.data;
+  }
+
+  const genreQueries = activeGenres.slice(0, 3);
+  const requests = [
+    spotifyGet(
+      `/search?q=${encodeURIComponent(`${genreQueries[0]} hits`)}&type=track,album,artist&market=US&limit=8`
+    ),
+    ...genreQueries.slice(1).map((g) =>
+      spotifyGet(
+        `/search?q=${encodeURIComponent(g)}&type=track,album,artist&market=US&limit=6`
+      )
+    ),
+  ];
+
+  const settled = await Promise.allSettled(requests);
+  const seenTracks = new Set();
+  const seenAlbums = new Set();
+  const seenArtists = new Set();
+
+  const topHits = [];
+  const recommendedMixes = [];
+  const popularArtists = [];
+
+  for (const res of settled) {
+    if (res.status !== 'fulfilled') continue;
+    const val = res.value;
+
+    for (const tr of val.tracks?.items || []) {
+      const mapped = mapSpotifyTrack(tr);
+      const key = `${normalizeName(mapped.title)}::${normalizeName(mapped.artist_name)}`;
+      if (!seenTracks.has(key) && topHits.length < 10) {
+        seenTracks.add(key);
+        topHits.push(mapped);
+      }
+    }
+
+    for (const al of val.albums?.items || []) {
+      const mapped = mapSpotifyAlbum(al);
+      const key = normalizeName(mapped.title);
+      if (!seenAlbums.has(key) && recommendedMixes.length < 12) {
+        seenAlbums.add(key);
+        recommendedMixes.push(mapped);
+      }
+    }
+
+    for (const ar of val.artists?.items || []) {
+      const mapped = mapSpotifyArtist(ar);
+      const key = normalizeName(mapped.name);
+      if (!seenArtists.has(key) && mapped.avatar_url && popularArtists.length < 12) {
+        seenArtists.add(key);
+        popularArtists.push(mapped);
+      }
+    }
+  }
+
+  const payload = {
+    configured: true,
+    genres: activeGenres,
+    topHits,
+    recommendedMixes,
+    popularArtists,
+  };
+  homeFeedCache.set(cacheKey, { timestamp: Date.now(), data: payload });
+  return payload;
 }
 
 async function getSpotifyAlbumDetail(spotifyId) {
@@ -417,4 +599,6 @@ module.exports = {
   getSpotifyAlbumDetail,
   findSpotifyArtistByName,
   findSpotifyAlbumByTitle,
+  getSpotifyRecommendations,
+  getPersonalizedHomeFeed,
 };

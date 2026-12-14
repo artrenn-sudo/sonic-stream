@@ -8,6 +8,7 @@ const libraryRoutes = require('./routes/library');
 const tracksRoutes = require('./routes/tracks');
 const discoverRoutes = require('./routes/discover');
 const spotifyRoutes = require('./routes/spotify');
+const jamRoutes = require('./routes/jam');
 const {
   loadServerEnv,
   getCredentials,
@@ -81,7 +82,8 @@ function createApp() {
     try {
       const [playlists, artists, albums, coverRows] = await Promise.all([
         all(
-          `SELECT p.id, p.user_id, p.title, p.description, p.cover_url, p.created_at,
+          `SELECT p.id, p.user_id, p.title, p.description, p.cover_url,
+                  p.is_public, p.folder_name, p.created_at,
                   u.display_name AS owner_name
            FROM playlists p
            LEFT JOIN users u ON u.id = p.user_id
@@ -159,6 +161,7 @@ function createApp() {
   app.use('/api/profile', profileRoutes);
   app.use('/api/discover', discoverRoutes);
   app.use('/api/spotify', spotifyRoutes);
+  app.use('/api/jam', jamRoutes);
   app.use('/api', tracksRoutes);
   app.use('/api', libraryRoutes);
 

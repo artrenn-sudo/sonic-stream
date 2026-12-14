@@ -1,7 +1,25 @@
-import { useMemo, useState } from 'react';
-import { Disc3, Heart, ListMusic, Mic2, Play, Sparkles } from 'lucide-react';
-import { resolveMediaUrl } from '../api/client';
-import type { Album, Artist, Playlist, RouteView } from '../types/music';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Disc3,
+  Heart,
+  ListMusic,
+  Loader2,
+  Mic2,
+  Play,
+  SlidersHorizontal,
+  Sparkles,
+} from 'lucide-react';
+import { api, resolveMediaUrl } from '../api/client';
+import { usePlayer } from '../context/PlayerContext';
+import type {
+  Album,
+  Artist,
+  Playlist,
+  RouteView,
+  SpotifyHomeFeedResponse,
+  SpotifyTrackItem,
+  Track,
+} from '../types/music';
 import { PlaylistCover } from './PlaylistCover';
 
 interface HomeViewProps {
@@ -11,7 +29,10 @@ interface HomeViewProps {
   isLoading: boolean;
   error: string | null;
   searchQuery: string;
+  favoriteGenres?: string;
   onNavigate: (view: RouteView) => void;
+  onPlayTrack: (track: Track, contextList?: Track[], label?: string) => void;
+  onOpenTasteModal: () => void;
 }
 
 const CARD_GRADIENTS = [
@@ -39,9 +60,38 @@ export function HomeView({
   isLoading,
   error,
   searchQuery,
+  favoriteGenres,
   onNavigate,
+  onPlayTrack,
+  onOpenTasteModal,
 }: HomeViewProps) {
+  const { loadingSpotifyId } = usePlayer();
   const [activePill, setActivePill] = useState<'All' | 'Music'>('All');
+  const [feed, setFeed] = useState<SpotifyHomeFeedResponse>({
+    configured: false,
+    genres: [],
+    topHits: [],
+    recommendedMixes: [],
+    popularArtists: [],
+  });
+  const [feedLoading, setFeedLoading] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setFeedLoading(true);
+    api
+      .getSpotifyHomeFeed(favoriteGenres)
+      .then((res) => {
+        if (active) setFeed(res);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setFeedLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [favoriteGenres]);
 
   const query = searchQuery.trim().toLowerCase();
 
@@ -68,6 +118,29 @@ export function HomeView({
     );
   }, [albums, query]);
 
+  const filteredTopHits = useMemo(() => {
+    if (!query) return feed.topHits;
+    return feed.topHits.filter(
+      (t) =>
+        t.title.toLowerCase().includes(query) ||
+        t.artist_name.toLowerCase().includes(query)
+    );
+  }, [feed.topHits, query]);
+
+  const filteredMixes = useMemo(() => {
+    if (!query) return feed.recommendedMixes;
+    return feed.recommendedMixes.filter(
+      (m) =>
+        m.title.toLowerCase().includes(query) ||
+        m.artist_name.toLowerCase().includes(query)
+    );
+  }, [feed.recommendedMixes, query]);
+
+  const filteredSpotifyArtists = useMemo(() => {
+    if (!query) return feed.popularArtists;
+    return feed.popularArtists.filter((a) => a.name.toLowerCase().includes(query));
+  }, [feed.popularArtists, query]);
+
   const quickAccessItems = useMemo(() => {
     const items: QuickAccessItem[] = [
       {
@@ -87,6 +160,17 @@ export function HomeView({
         previewCovers: pl.preview_covers,
         kind: 'playlist',
         route: { type: 'playlist', id: pl.id },
+      });
+    }
+
+    for (const mix of filteredMixes) {
+      if (items.length >= 8) break;
+      items.push({
+        key: `qa-sp-al-${mix.spotify_id}`,
+        title: mix.title,
+        coverUrl: mix.cover_url,
+        kind: 'album',
+        route: { type: 'spotify-album', spotifyId: mix.spotify_id },
       });
     }
 
@@ -113,35 +197,87 @@ export function HomeView({
     }
 
     return items.slice(0, 8);
-  }, [filteredPlaylists, filteredAlbums, filteredArtists]);
+  }, [filteredPlaylists, filteredMixes, filteredAlbums, filteredArtists]);
+
+  const handlePlayHit = (hit: SpotifyTrackItem) => {
+    const hitTracks: Track[] = filteredTopHits.map((h, i) => ({
+      id: -(8000 + i),
+      title: h.title,
+      artist_id: 0,
+      album_id: null,
+      file_url: '',
+      cover_url: h.cover_url,
+      canvas_gif_url: '',
+      duration_sec: h.duration_sec,
+      genre: 'Spotify',
+      lyrics: '',
+      play_count: 0,
+      spotify_id: h.spotify_id,
+      artist_name: h.artist_name,
+      album_title: h.album_title,
+    }));
+    const chosen =
+      hitTracks.find((t) => t.spotify_id === hit.spotify_id) || hitTracks[0];
+    if (chosen) {
+      onPlayTrack(chosen, hitTracks, 'Top Hits For You');
+    }
+  };
 
   const hasAnyContent =
     filteredPlaylists.length > 0 ||
     filteredArtists.length > 0 ||
-    filteredAlbums.length > 0;
+    filteredAlbums.length > 0 ||
+    filteredTopHits.length > 0 ||
+    filteredMixes.length > 0 ||
+    filteredSpotifyArtists.length > 0 ||
+    feedLoading;
 
   return (
     <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar relative">
       <div className="bg-gradient-to-b from-[#1e3264]/35 via-[#121212]/60 to-[#121212] px-6 pt-4 pb-10 min-h-full">
-        {/* Top Filter Pills */}
-        <div className="flex items-center gap-2 mb-5 select-none">
-          {(['All', 'Music'] as const).map((pill) => {
-            const active = activePill === pill;
-            return (
-              <button
-                key={pill}
-                type="button"
-                onClick={() => setActivePill(pill)}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-white text-black'
-                    : 'bg-white/[0.08] text-white hover:bg-white/[0.14]'
-                }`}
-              >
-                {pill}
-              </button>
-            );
-          })}
+        {/* Top Filter Pills + Personalize Taste Button */}
+        <div className="flex items-center justify-between gap-3 mb-5 flex-wrap select-none">
+          <div className="flex items-center gap-2 flex-wrap">
+            {(['All', 'Music'] as const).map((pill) => {
+              const active = activePill === pill;
+              return (
+                <button
+                  key={pill}
+                  type="button"
+                  onClick={() => setActivePill(pill)}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-white text-black'
+                      : 'bg-white/[0.08] text-white hover:bg-white/[0.14]'
+                  }`}
+                >
+                  {pill}
+                </button>
+              );
+            })}
+
+            {feed.genres.length > 0 && (
+              <div className="hidden sm:flex items-center gap-1.5 pl-1">
+                {feed.genres.slice(0, 4).map((g) => (
+                  <span
+                    key={g}
+                    className="px-2.5 py-1 rounded-full bg-[#1DB954]/12 text-[#1DB954] text-[11px] font-bold"
+                  >
+                    {g}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenTasteModal}
+            className="px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-xs font-semibold text-neutral-200 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-[#1DB954]" />
+            <span>Taste Preferences</span>
+          </button>
         </div>
 
         {isLoading ? (
@@ -226,50 +362,57 @@ export function HomeView({
               </section>
             )}
 
-            {/* Circular Artists Shelf (Borderless) */}
-            {filteredArtists.length > 0 && (
+            {/* Personalized Global Top Hits Shelf */}
+            {filteredTopHits.length > 0 && (
               <section>
                 <div className="flex items-center justify-between mb-3">
                   <h2 className="text-xl font-bold text-white tracking-tight">
-                    Popular artists
+                    Top Hits For You
                   </h2>
                 </div>
                 <div className="flex gap-2 overflow-x-auto dark-scrollbar pb-2 -mx-2 px-2">
-                  {filteredArtists.map((artist, idx) => {
-                    const gradient =
-                      CARD_GRADIENTS[(idx + 2) % CARD_GRADIENTS.length];
+                  {filteredTopHits.map((hit) => {
+                    const isHitLoading = loadingSpotifyId === hit.spotify_id;
                     return (
                       <button
-                        key={artist.id}
+                        key={hit.spotify_id}
                         type="button"
-                        onClick={() => onNavigate({ type: 'artist', id: artist.id })}
+                        onClick={() => handlePlayHit(hit)}
                         className="w-44 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] transition-colors text-left group cursor-pointer"
                       >
                         <div className="relative mb-3">
-                          <div
-                            className={`w-full aspect-square rounded-full overflow-hidden bg-gradient-to-br ${gradient} flex items-center justify-center shadow-[0_8px_24px_rgba(0,0,0,0.5)]`}
-                          >
-                            {artist.avatar_url ? (
+                          <div className="w-full aspect-square rounded-md overflow-hidden bg-[#282828] shadow-[0_8px_24px_rgba(0,0,0,0.5)] flex items-center justify-center">
+                            {hit.cover_url ? (
                               <img
-                                src={resolveMediaUrl(artist.avatar_url)}
-                                alt={artist.name}
+                                src={hit.cover_url}
+                                alt={hit.title}
                                 className="w-full h-full object-cover"
                               />
                             ) : (
-                              <Mic2 className="w-10 h-10 text-white/90" />
+                              <Disc3 className="w-10 h-10 text-white/80" />
                             )}
                           </div>
                           <span
-                            className="w-11 h-11 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
+                            className={`w-11 h-11 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 transition-all shadow-xl ${
+                              isHitLoading
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0'
+                            }`}
                             style={{ backgroundColor: 'var(--accent-color)' }}
                           >
-                            <Play className="w-5 h-5 fill-black ml-0.5" />
+                            {isHitLoading ? (
+                              <Loader2 className="w-5 h-5 animate-spin text-black" />
+                            ) : (
+                              <Play className="w-5 h-5 fill-black ml-0.5" />
+                            )}
                           </span>
                         </div>
                         <p className="text-sm font-bold text-white truncate">
-                          {artist.name}
+                          {hit.title}
                         </p>
-                        <p className="text-xs text-[#a7a7a7] mt-1">Artist</p>
+                        <p className="text-xs text-[#a7a7a7] truncate mt-1">
+                          {isHitLoading ? 'Loading full track...' : hit.artist_name}
+                        </p>
                       </button>
                     );
                   })}
@@ -277,12 +420,158 @@ export function HomeView({
               </section>
             )}
 
-            {/* Square Albums & Playlists Shelf (Borderless) */}
+            {/* Recommended Mixes & Releases Tailored to Genres */}
+            {filteredMixes.length > 0 && (
+              <section>
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-xl font-bold text-white tracking-tight">
+                    Made For Your Taste
+                  </h2>
+                </div>
+                <div className="flex gap-2 overflow-x-auto dark-scrollbar pb-2 -mx-2 px-2">
+                  {filteredMixes.map((mix) => (
+                    <button
+                      key={mix.spotify_id}
+                      type="button"
+                      onClick={() =>
+                        onNavigate({ type: 'spotify-album', spotifyId: mix.spotify_id })
+                      }
+                      className="w-44 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] transition-colors text-left group cursor-pointer"
+                    >
+                      <div className="relative mb-3">
+                        <div className="w-full aspect-square rounded-md overflow-hidden bg-[#282828] shadow-[0_8px_24px_rgba(0,0,0,0.5)] flex items-center justify-center">
+                          {mix.cover_url ? (
+                            <img
+                              src={mix.cover_url}
+                              alt={mix.title}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Disc3 className="w-10 h-10 text-white/80" />
+                          )}
+                        </div>
+                        <span
+                          className="w-11 h-11 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
+                          style={{ backgroundColor: 'var(--accent-color)' }}
+                        >
+                          <Play className="w-5 h-5 fill-black ml-0.5" />
+                        </span>
+                      </div>
+                      <p className="text-sm font-bold text-white truncate">
+                        {mix.title}
+                      </p>
+                      <p className="text-xs text-[#a7a7a7] truncate mt-1">
+                        {mix.release_year ? `${mix.release_year} • ` : ''}
+                        {mix.artist_name}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Popular Artists Shelf (Spotify Personalized + Local Library Deduplicated) */}
+            {(filteredSpotifyArtists.length > 0 || filteredArtists.length > 0) && (
+              <section>
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-xl font-bold text-white tracking-tight">
+                    Popular artists
+                  </h2>
+                </div>
+                <div className="flex gap-2 overflow-x-auto dark-scrollbar pb-2 -mx-2 px-2">
+                  {filteredSpotifyArtists.map((spAr) => (
+                    <button
+                      key={`sp-home-ar-${spAr.spotify_id}`}
+                      type="button"
+                      onClick={() =>
+                        onNavigate({
+                          type: 'spotify-artist',
+                          spotifyId: spAr.spotify_id,
+                        })
+                      }
+                      className="w-44 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] transition-colors text-left group cursor-pointer"
+                    >
+                      <div className="relative mb-3">
+                        <div className="w-full aspect-square rounded-full overflow-hidden bg-[#282828] flex items-center justify-center shadow-[0_8px_24px_rgba(0,0,0,0.5)]">
+                          {spAr.avatar_url ? (
+                            <img
+                              src={spAr.avatar_url}
+                              alt={spAr.name}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Mic2 className="w-10 h-10 text-white/90" />
+                          )}
+                        </div>
+                        <span
+                          className="w-11 h-11 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
+                          style={{ backgroundColor: 'var(--accent-color)' }}
+                        >
+                          <Play className="w-5 h-5 fill-black ml-0.5" />
+                        </span>
+                      </div>
+                      <p className="text-sm font-bold text-white truncate">
+                        {spAr.name}
+                      </p>
+                      <p className="text-xs text-[#a7a7a7] mt-1">Artist</p>
+                    </button>
+                  ))}
+
+                  {filteredArtists
+                    .filter(
+                      (la) =>
+                        !filteredSpotifyArtists.some(
+                          (sa) => sa.name.toLowerCase() === la.name.toLowerCase()
+                        )
+                    )
+                    .map((artist, idx) => {
+                      const gradient =
+                        CARD_GRADIENTS[(idx + 2) % CARD_GRADIENTS.length];
+                      return (
+                        <button
+                          key={artist.id}
+                          type="button"
+                          onClick={() => onNavigate({ type: 'artist', id: artist.id })}
+                          className="w-44 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] transition-colors text-left group cursor-pointer"
+                        >
+                          <div className="relative mb-3">
+                            <div
+                              className={`w-full aspect-square rounded-full overflow-hidden bg-gradient-to-br ${gradient} flex items-center justify-center shadow-[0_8px_24px_rgba(0,0,0,0.5)]`}
+                            >
+                              {artist.avatar_url ? (
+                                <img
+                                  src={resolveMediaUrl(artist.avatar_url)}
+                                  alt={artist.name}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <Mic2 className="w-10 h-10 text-white/90" />
+                              )}
+                            </div>
+                            <span
+                              className="w-11 h-11 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
+                              style={{ backgroundColor: 'var(--accent-color)' }}
+                            >
+                              <Play className="w-5 h-5 fill-black ml-0.5" />
+                            </span>
+                          </div>
+                          <p className="text-sm font-bold text-white truncate">
+                            {artist.name}
+                          </p>
+                          <p className="text-xs text-[#a7a7a7] mt-1">Artist</p>
+                        </button>
+                      );
+                    })}
+                </div>
+              </section>
+            )}
+
+            {/* Your Library Albums & Playlists Shelf */}
             {(filteredAlbums.length > 0 || filteredPlaylists.length > 0) && (
               <section>
                 <div className="flex items-center justify-between mb-3">
                   <h2 className="text-xl font-bold text-white tracking-tight">
-                    Albums &amp; playlists
+                    Your playlists &amp; albums
                   </h2>
                 </div>
                 <div className="flex gap-2 overflow-x-auto dark-scrollbar pb-2 -mx-2 px-2">

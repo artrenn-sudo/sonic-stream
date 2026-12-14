@@ -1,13 +1,16 @@
 import type {
   AlbumDetailResponse,
+  Artist,
   ArtistDetailResponse,
   DiscoverResult,
   HomeResponse,
+  JamSession,
   Playlist,
   PlaylistDetailResponse,
   SearchResponse,
   SpotifyAlbumDetailResponse,
   SpotifyArtistDetailResponse,
+  SpotifyHomeFeedResponse,
   SpotifySearchResponse,
   SpotifyTrackItem,
   Track,
@@ -72,10 +75,20 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 export const api = {
   getHome: () => request<HomeResponse>('/api/home'),
 
-  register: (username: string, password: string, displayName: string) =>
+  register: (
+    username: string,
+    password: string,
+    displayName: string,
+    favoriteGenres?: string[]
+  ) =>
     request<{ token: string; user: User }>('/api/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ username, password, display_name: displayName }),
+      body: JSON.stringify({
+        username,
+        password,
+        display_name: displayName,
+        favorite_genres: favoriteGenres || [],
+      }),
     }),
 
   login: (username: string, password: string) =>
@@ -91,6 +104,7 @@ export const api = {
     bio: string;
     accent_color: string;
     avatar_url?: string;
+    favorite_genres?: string[] | string;
   }) =>
     request<{ user: User }>('/api/profile', {
       method: 'PUT',
@@ -114,10 +128,15 @@ export const api = {
       body: JSON.stringify({ title, description }),
     }),
 
-  updatePlaylist: (id: number, title: string, description: string) =>
+  updatePlaylist: (
+    id: number,
+    title: string,
+    description: string,
+    extra?: { is_public?: boolean; folder_name?: string }
+  ) =>
     request<{ playlist: Playlist }>(`/api/playlists/${id}`, {
       method: 'PUT',
-      body: JSON.stringify({ title, description }),
+      body: JSON.stringify({ title, description, ...extra }),
     }),
 
   deletePlaylist: (id: number) =>
@@ -195,12 +214,69 @@ export const api = {
       body: JSON.stringify(item),
     }),
 
+  ensureSpotifyTrack: (item: SpotifyTrackItem) =>
+    request<{ track: Track }>('/api/spotify/ensure-track', {
+      method: 'POST',
+      body: JSON.stringify(item),
+    }),
+
+  getSpotifyRecommendations: (seedQuery: string, excludeTitles: string[] = [], limit = 6) =>
+    request<{ tracks: SpotifyTrackItem[] }>(
+      `/api/spotify/recommendations?q=${encodeURIComponent(
+        seedQuery
+      )}&exclude=${encodeURIComponent(excludeTitles.join('||'))}&limit=${limit}`
+    ),
+
+  getSpotifyHomeFeed: (genres?: string) =>
+    request<SpotifyHomeFeedResponse>(
+      `/api/spotify/home-feed${genres ? `?genres=${encodeURIComponent(genres)}` : ''}`
+    ),
+
+  createJam: (payload: {
+    hostName?: string;
+    contextTitle?: string;
+    currentTrack?: Track | null;
+    isPlaying?: boolean;
+    currentTime?: number;
+    queue?: Track[];
+  }) =>
+    request<{ session: JamSession }>('/api/jam/create', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getJam: (code: string, joinName?: string) =>
+    request<{ session: JamSession }>(
+      `/api/jam/${encodeURIComponent(code)}${
+        joinName ? `?joinName=${encodeURIComponent(joinName)}` : ''
+      }`
+    ),
+
+  syncJam: (
+    code: string,
+    payload: {
+      currentTrack?: Track | null;
+      isPlaying?: boolean;
+      currentTime?: number;
+      queue?: Track[];
+      participantName?: string;
+      leave?: boolean;
+    }
+  ) =>
+    request<{ session: JamSession }>(`/api/jam/${encodeURIComponent(code)}/sync`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   recordHistory: (trackId: number) =>
     request<{ recorded: boolean }>(`/api/history/${trackId}`, {
       method: 'POST',
     }),
 
-  getStats: () => request<{ recentlyPlayed: Track[] }>('/api/stats'),
+  getStats: () =>
+    request<{ recentlyPlayed: Track[]; topTracks?: Track[]; topArtists?: Artist[] }>(
+      '/api/stats'
+    ),
 
   discoverSearch: (query: string, limit = 8) =>
     request<{ results: DiscoverResult[] }>(

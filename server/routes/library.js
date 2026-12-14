@@ -41,7 +41,8 @@ function withLikedFlag(rows) {
 router.get('/playlists/:id', optionalAuth, async (req, res) => {
   try {
     const playlist = await get(
-      `SELECT p.id, p.user_id, p.title, p.description, p.cover_url, p.created_at,
+      `SELECT p.id, p.user_id, p.title, p.description, p.cover_url,
+              p.is_public, p.folder_name, p.created_at,
               u.display_name AS owner_name
        FROM playlists p
        LEFT JOIN users u ON u.id = p.user_id
@@ -55,8 +56,10 @@ router.get('/playlists/:id', optionalAuth, async (req, res) => {
     const userId = req.userId || 0;
     const tracks = await all(
       `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
-              t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count, t.created_at,
-              ar.name AS artist_name,
+              t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+              t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.artist_credit, t.created_at,
+              COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
+              ar.name AS primary_artist_name,
               al.title AS album_title,
               pt.position,
               CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
@@ -126,15 +129,25 @@ router.put('/playlists/:id', requireAuth, async (req, res) => {
       typeof req.body.description === 'string'
         ? req.body.description.trim()
         : existing.description;
+    const isPublic =
+      req.body.is_public !== undefined
+        ? req.body.is_public
+          ? 1
+          : 0
+        : existing.is_public ?? 1;
+    const folderName =
+      typeof req.body.folder_name === 'string'
+        ? req.body.folder_name.trim()
+        : existing.folder_name || '';
 
-    await run('UPDATE playlists SET title = ?, description = ? WHERE id = ?', [
-      title,
-      description,
-      req.params.id,
-    ]);
+    await run(
+      'UPDATE playlists SET title = ?, description = ?, is_public = ?, folder_name = ? WHERE id = ?',
+      [title, description, isPublic, folderName, req.params.id]
+    );
 
     const updated = await get(
-      `SELECT p.id, p.user_id, p.title, p.description, p.cover_url, p.created_at,
+      `SELECT p.id, p.user_id, p.title, p.description, p.cover_url,
+              p.is_public, p.folder_name, p.created_at,
               u.display_name AS owner_name
        FROM playlists p
        LEFT JOIN users u ON u.id = p.user_id
@@ -248,8 +261,9 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
       all(
         `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
                 t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
-                t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.created_at,
-                ar.name AS artist_name,
+                t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.artist_credit, t.created_at,
+                COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
+                ar.name AS primary_artist_name,
                 al.title AS album_title,
                 CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
          FROM tracks t
@@ -279,7 +293,10 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
     ]);
 
     let mergedTracks = withLikedFlag(tracks);
-    let mergedAlbums = [...albums];
+    let mergedAlbums = albums.map((a) => ({ ...a, album_group: 'album' }));
+    let relatedArtists = [];
+    let artistFollowers = 0;
+    let artistGenres = [];
 
     // Always hydrate full Spotify discography & top tracks for local artists
     if (getCredentials().configured) {
@@ -296,6 +313,9 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
 
         if (targetSpotifyId) {
           const spProfile = await getSpotifyArtistProfile(targetSpotifyId);
+          artistFollowers = spProfile.artist.followers || 0;
+          artistGenres = spProfile.artist.genres || [];
+          relatedArtists = spProfile.relatedArtists || [];
           const hdAvatar = spProfile.artist.avatar_url || fallbackAvatar || '';
           const genreText =
             spProfile.artist.genres && spProfile.artist.genres.length > 0
@@ -338,6 +358,7 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
                 normLocal.includes(normalizeTrackTitle(sa.title))
             );
             if (foundSpAl) {
+              localAl.album_group = foundSpAl.album_group || 'album';
               const updatedCover = localAl.cover_url || foundSpAl.cover_url;
               const updatedSpId = localAl.spotify_id || foundSpAl.spotify_id;
               if (
@@ -408,6 +429,7 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
                 release_year: spAl.release_year,
                 artist_name: artist.name,
                 spotify_id: spAl.spotify_id,
+                album_group: spAl.album_group || 'album',
               });
             }
           });
@@ -417,9 +439,30 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
       }
     }
 
+    if (relatedArtists.length === 0) {
+      const localRelated = await all(
+        `SELECT id, name, avatar_url, spotify_id
+         FROM artists
+         WHERE id != ? AND avatar_url != ''
+         ORDER BY id ASC
+         LIMIT 8`,
+        [artist.id]
+      );
+      relatedArtists = localRelated.map((lr) => ({
+        local_id: lr.id,
+        spotify_id: lr.spotify_id || '',
+        name: lr.name,
+        avatar_url: lr.avatar_url,
+        followers: 0,
+        genres: [],
+      }));
+    }
+
     return res.json({
       artist: {
         ...artist,
+        followers: artistFollowers,
+        genres: artistGenres,
         avatar_url:
           artist.avatar_url ||
           mergedTracks.find((t) => t.cover_url)?.cover_url ||
@@ -434,6 +477,7 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
       },
       tracks: mergedTracks,
       albums: mergedAlbums,
+      relatedArtists,
     });
   } catch (err) {
     console.error('Get artist error:', err);
@@ -461,8 +505,9 @@ router.get('/albums/:id', optionalAuth, async (req, res) => {
       all(
         `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
                 t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
-                t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.created_at,
-                ar.name AS artist_name,
+                t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.artist_credit, t.created_at,
+                COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
+                ar.name AS primary_artist_name,
                 al.title AS album_title,
                 CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
          FROM tracks t
@@ -590,8 +635,10 @@ router.get('/likes', requireAuth, async (req, res) => {
   try {
     const tracks = await all(
       `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
-              t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count, t.created_at,
-              ar.name AS artist_name,
+              t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+              t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.artist_credit, t.created_at,
+              COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
+              ar.name AS primary_artist_name,
               al.title AS album_title,
               1 AS is_liked
        FROM user_likes ul
@@ -662,26 +709,64 @@ router.post('/history/:trackId', async (req, res) => {
 router.get('/stats', optionalAuth, async (req, res) => {
   try {
     const userId = req.userId || 0;
-    const recentlyPlayed = await all(
-      `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
-              t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
-              t.is_preview, t.youtube_id, t.created_at,
-              ar.name AS artist_name,
-              al.title AS album_title,
-              MAX(lh.played_at) AS last_played_at,
-              CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
-       FROM listening_history lh
-       JOIN tracks t ON t.id = lh.track_id
-       LEFT JOIN artists ar ON ar.id = t.artist_id
-       LEFT JOIN albums al ON al.id = t.album_id
-       LEFT JOIN user_likes ul ON ul.track_id = t.id AND ul.user_id = ?
-       GROUP BY t.id
-       ORDER BY MAX(lh.id) DESC
-       LIMIT 30`,
-      [userId]
-    );
+    const [recentlyPlayed, topTracksRaw, topArtistsRaw] = await Promise.all([
+      all(
+        `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
+                t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+                t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.artist_credit, t.created_at,
+                COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
+                ar.name AS primary_artist_name,
+                al.title AS album_title,
+                MAX(lh.played_at) AS last_played_at,
+                CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
+         FROM listening_history lh
+         JOIN tracks t ON t.id = lh.track_id
+         LEFT JOIN artists ar ON ar.id = t.artist_id
+         LEFT JOIN albums al ON al.id = t.album_id
+         LEFT JOIN user_likes ul ON ul.track_id = t.id AND ul.user_id = ?
+         GROUP BY t.id
+         ORDER BY MAX(lh.id) DESC
+         LIMIT 30`,
+        [userId]
+      ),
+      all(
+        `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
+                t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+                t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.artist_credit, t.created_at,
+                COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
+                ar.name AS primary_artist_name,
+                al.title AS album_title,
+                CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
+         FROM tracks t
+         LEFT JOIN artists ar ON ar.id = t.artist_id
+         LEFT JOIN albums al ON al.id = t.album_id
+         LEFT JOIN user_likes ul ON ul.track_id = t.id AND ul.user_id = ?
+         WHERE t.play_count > 0 OR t.file_url != ''
+         ORDER BY t.play_count DESC, t.id DESC
+         LIMIT 10`,
+        [userId]
+      ),
+      all(
+        `SELECT ar.id, ar.name, ar.bio, ar.spotify_id,
+                COALESCE(
+                  NULLIF(ar.avatar_url, ''),
+                  (SELECT t2.cover_url FROM tracks t2 WHERE t2.artist_id = ar.id AND t2.cover_url != '' LIMIT 1),
+                  ''
+                ) AS avatar_url,
+                COALESCE(SUM(t.play_count), 0) AS total_plays
+         FROM artists ar
+         LEFT JOIN tracks t ON t.artist_id = ar.id
+         GROUP BY ar.id
+         ORDER BY total_plays DESC, ar.id ASC
+         LIMIT 8`
+      ),
+    ]);
 
-    return res.json({ recentlyPlayed: withLikedFlag(recentlyPlayed) });
+    return res.json({
+      recentlyPlayed: withLikedFlag(recentlyPlayed),
+      topTracks: withLikedFlag(topTracksRaw),
+      topArtists: topArtistsRaw,
+    });
   } catch (err) {
     console.error('Get stats error:', err);
     return res.status(500).json({ error: 'Failed to load listening stats' });

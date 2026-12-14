@@ -26,11 +26,17 @@ router.post('/register', async (req, res) => {
       return res.status(409).json({ error: 'Username is already taken' });
     }
 
+    const favoriteGenres = Array.isArray(req.body.favorite_genres)
+      ? req.body.favorite_genres.map((g) => String(g).trim()).filter(Boolean).join(',')
+      : typeof req.body.favorite_genres === 'string'
+        ? req.body.favorite_genres.trim()
+        : '';
+
     const passwordHash = await bcrypt.hash(password, 10);
     const result = await run(
-      `INSERT INTO users (username, password_hash, display_name, avatar_url, bio, accent_color)
-       VALUES (?, ?, ?, '', '', '#1DB954')`,
-      [username, passwordHash, displayName]
+      `INSERT INTO users (username, password_hash, display_name, avatar_url, bio, accent_color, favorite_genres)
+       VALUES (?, ?, ?, '', '', '#1DB954', ?)`,
+      [username, passwordHash, displayName, favoriteGenres]
     );
 
     const created = await get('SELECT * FROM users WHERE id = ?', [result.lastID]);

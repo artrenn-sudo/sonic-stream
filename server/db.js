@@ -49,6 +49,101 @@ function all(sql, params = []) {
   });
 }
 
+function extractPrimaryArtist(rawName) {
+  const full = String(rawName || '').trim();
+  if (!full) return 'Artist';
+  const primary = full
+    .split(',')[0]
+    .split(/\s+(?:feat\.?|ft\.?|featuring)\s+/i)[0]
+    .trim();
+  return primary || full;
+}
+
+async function cleanupMergedFeaturingArtists() {
+  const candidates = await all(
+    `SELECT id, name, avatar_url, bio
+     FROM artists
+     WHERE name LIKE '%,%'
+        OR name LIKE '% feat.%'
+        OR name LIKE '% feat %'
+        OR name LIKE '% ft.%'
+        OR name LIKE '% ft %'`
+  );
+
+  for (const merged of candidates) {
+    const fullCredit = String(merged.name || '').trim();
+    const primaryName = extractPrimaryArtist(fullCredit);
+    if (!primaryName || primaryName.toLowerCase() === fullCredit.toLowerCase()) {
+      continue;
+    }
+
+    let primaryArtist = await get(
+      'SELECT id, name, avatar_url FROM artists WHERE name = ? COLLATE NOCASE AND id != ?',
+      [primaryName, merged.id]
+    );
+
+    if (!primaryArtist) {
+      const inserted = await run(
+        'INSERT INTO artists (name, avatar_url, bio) VALUES (?, ?, ?)',
+        [primaryName, merged.avatar_url || '', `${primaryName} on SonicStream`]
+      );
+      primaryArtist = {
+        id: inserted.lastID,
+        name: primaryName,
+        avatar_url: merged.avatar_url || '',
+      };
+    } else if (!primaryArtist.avatar_url && merged.avatar_url) {
+      await run('UPDATE artists SET avatar_url = ? WHERE id = ?', [
+        merged.avatar_url,
+        primaryArtist.id,
+      ]);
+    }
+
+    // Preserve full credit on tracks and point artist_id to primary artist
+    await run(
+      `UPDATE tracks
+       SET artist_credit = CASE
+             WHEN artist_credit IS NULL OR artist_credit = '' THEN ?
+             ELSE artist_credit
+           END,
+           artist_id = ?
+       WHERE artist_id = ?`,
+      [fullCredit, primaryArtist.id, merged.id]
+    );
+
+    // Re-link or deduplicate albums belonging to the merged artist row
+    const mergedAlbums = await all('SELECT id, title, cover_url, release_year FROM albums WHERE artist_id = ?', [
+      merged.id,
+    ]);
+    for (const mAlbum of mergedAlbums) {
+      const existingPrimaryAlbum = await get(
+        'SELECT id, cover_url FROM albums WHERE artist_id = ? AND title = ? COLLATE NOCASE AND id != ?',
+        [primaryArtist.id, mAlbum.title, mAlbum.id]
+      );
+      if (existingPrimaryAlbum) {
+        if (!existingPrimaryAlbum.cover_url && mAlbum.cover_url) {
+          await run('UPDATE albums SET cover_url = ? WHERE id = ?', [
+            mAlbum.cover_url,
+            existingPrimaryAlbum.id,
+          ]);
+        }
+        await run('UPDATE tracks SET album_id = ? WHERE album_id = ?', [
+          existingPrimaryAlbum.id,
+          mAlbum.id,
+        ]);
+        await run('DELETE FROM albums WHERE id = ?', [mAlbum.id]);
+      } else {
+        await run('UPDATE albums SET artist_id = ? WHERE id = ?', [
+          primaryArtist.id,
+          mAlbum.id,
+        ]);
+      }
+    }
+
+    await run('DELETE FROM artists WHERE id = ?', [merged.id]);
+  }
+}
+
 async function initDb() {
   await run('PRAGMA foreign_keys = ON');
 
@@ -61,9 +156,16 @@ async function initDb() {
       avatar_url TEXT DEFAULT '',
       bio TEXT DEFAULT '',
       accent_color TEXT DEFAULT '#1DB954',
+      favorite_genres TEXT DEFAULT '',
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
     )
   `);
+
+  const userCols = await all('PRAGMA table_info(users)');
+  const userColNames = new Set(userCols.map((c) => c.name));
+  if (!userColNames.has('favorite_genres')) {
+    await run("ALTER TABLE users ADD COLUMN favorite_genres TEXT DEFAULT ''");
+  }
 
   await run(`
     CREATE TABLE IF NOT EXISTS artists (
@@ -116,6 +218,7 @@ async function initDb() {
       youtube_id TEXT DEFAULT '',
       spotify_id TEXT DEFAULT '',
       video_url TEXT DEFAULT '',
+      artist_credit TEXT DEFAULT '',
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (artist_id) REFERENCES artists(id) ON DELETE CASCADE,
       FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE SET NULL
@@ -136,13 +239,18 @@ async function initDb() {
   if (!colNames.has('video_url')) {
     await run("ALTER TABLE tracks ADD COLUMN video_url TEXT DEFAULT ''");
   }
+  if (!colNames.has('artist_credit')) {
+    await run("ALTER TABLE tracks ADD COLUMN artist_credit TEXT DEFAULT ''");
+  }
 
   await run(`
     UPDATE tracks
     SET is_preview = 1
     WHERE is_preview = 0
+      AND file_url != ''
       AND file_url NOT LIKE '%/uploads/audio/full_%'
       AND file_url NOT LIKE '%/uploads/audio/yt_%'
+      AND file_url NOT LIKE '%/uploads/audio/sp_%'
       AND (
         file_url LIKE '%/uploads/audio/itunes_%'
         OR (duration_sec > 0 AND duration_sec <= 35)
@@ -156,10 +264,21 @@ async function initDb() {
       title TEXT NOT NULL,
       description TEXT DEFAULT '',
       cover_url TEXT DEFAULT '',
+      is_public INTEGER DEFAULT 1,
+      folder_name TEXT DEFAULT '',
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     )
   `);
+
+  const playlistCols = await all('PRAGMA table_info(playlists)');
+  const playlistColNames = new Set(playlistCols.map((c) => c.name));
+  if (!playlistColNames.has('is_public')) {
+    await run('ALTER TABLE playlists ADD COLUMN is_public INTEGER DEFAULT 1');
+  }
+  if (!playlistColNames.has('folder_name')) {
+    await run("ALTER TABLE playlists ADD COLUMN folder_name TEXT DEFAULT ''");
+  }
 
   await run(`
     CREATE TABLE IF NOT EXISTS playlist_tracks (
@@ -192,6 +311,8 @@ async function initDb() {
       FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
     )
   `);
+
+  await cleanupMergedFeaturingArtists();
 }
 
 function closeDb() {
@@ -216,4 +337,5 @@ module.exports = {
   all,
   initDb,
   closeDb,
+  extractPrimaryArtist,
 };

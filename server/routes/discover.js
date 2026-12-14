@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { promisify } = require('util');
 const express = require('express');
-const { UPLOADS_ROOT, get, run } = require('../db');
+const { UPLOADS_ROOT, get, run, extractPrimaryArtist } = require('../db');
 
 const execFileAsync = promisify(execFile);
 const router = express.Router();
@@ -27,8 +27,10 @@ function sanitizeVideoId(raw) {
 async function getTrackWithJoins(trackId) {
   return get(
     `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
-            t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count, t.created_at,
-            ar.name AS artist_name,
+            t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+            t.artist_credit, t.created_at,
+            COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
+            ar.name AS primary_artist_name,
             al.title AS album_title
      FROM tracks t
      LEFT JOIN artists ar ON ar.id = t.artist_id
@@ -173,8 +175,10 @@ async function performImport({ videoId, title, artist, duration_sec, thumbnail }
   const fileUrl = `/uploads/audio/yt_${videoId}.mp3`;
   const existing = await get(
     `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
-            t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count, t.created_at,
-            ar.name AS artist_name,
+            t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+            t.artist_credit, t.created_at,
+            COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
+            ar.name AS primary_artist_name,
             al.title AS album_title
      FROM tracks t
      LEFT JOIN artists ar ON ar.id = t.artist_id
@@ -213,10 +217,11 @@ async function performImport({ videoId, title, artist, duration_sec, thumbnail }
   }
 
   const safeTitle = (typeof title === 'string' && title.trim()) || `YouTube Track ${videoId}`;
-  const safeArtist = cleanArtistName(artist) || 'YouTube';
+  const fullArtistCredit = cleanArtistName(artist) || 'YouTube';
+  const primaryArtistName = extractPrimaryArtist(fullArtistCredit);
   const safeDuration = Math.max(0, Math.round(Number(duration_sec) || 0));
 
-  const itunesMeta = await fetchItunesMetadata(safeTitle, safeArtist);
+  const itunesMeta = await fetchItunesMetadata(safeTitle, primaryArtistName);
   let coverUrl = '';
   if (itunesMeta?.coverUrl) {
     coverUrl = await downloadCoverImage(itunesMeta.coverUrl, videoId);
@@ -227,12 +232,12 @@ async function performImport({ videoId, title, artist, duration_sec, thumbnail }
 
   let artistRow = await get(
     'SELECT id FROM artists WHERE name = ? COLLATE NOCASE',
-    [safeArtist]
+    [primaryArtistName]
   );
   if (!artistRow) {
     const artistRes = await run(
       'INSERT INTO artists (name, avatar_url, bio) VALUES (?, ?, ?)',
-      [safeArtist, coverUrl, 'Imported via SonicStream Discover']
+      [primaryArtistName, coverUrl, 'Imported via SonicStream Discover']
     );
     artistRow = { id: artistRes.lastID };
   }
@@ -255,9 +260,20 @@ async function performImport({ videoId, title, artist, duration_sec, thumbnail }
 
   const insertRes = await run(
     `INSERT INTO tracks
-      (title, artist_id, album_id, file_url, cover_url, canvas_gif_url, duration_sec, genre, lyrics)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [safeTitle, artistRow.id, albumRow.id, fileUrl, coverUrl, '', safeDuration, trackGenre, '']
+      (title, artist_id, album_id, file_url, cover_url, canvas_gif_url, duration_sec, genre, lyrics, artist_credit)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      safeTitle,
+      artistRow.id,
+      albumRow.id,
+      fileUrl,
+      coverUrl,
+      '',
+      safeDuration,
+      trackGenre,
+      '',
+      fullArtistCredit,
+    ]
   );
 
   const created = await getTrackWithJoins(insertRes.lastID);

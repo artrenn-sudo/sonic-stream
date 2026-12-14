@@ -5,6 +5,7 @@ export interface User {
   avatar_url: string;
   bio: string;
   accent_color: string;
+  favorite_genres?: string;
   created_at?: string;
 }
 
@@ -14,6 +15,8 @@ export interface Playlist {
   title: string;
   description: string;
   cover_url: string;
+  is_public?: number;
+  folder_name?: string;
   created_at: string;
   owner_name?: string;
   preview_covers?: string[];
@@ -24,6 +27,10 @@ export interface Artist {
   name: string;
   avatar_url: string;
   bio: string;
+  spotify_id?: string;
+  followers?: number;
+  genres?: string[];
+  total_plays?: number;
 }
 
 export interface Album {
@@ -34,6 +41,7 @@ export interface Album {
   release_year: number | null;
   artist_name?: string;
   spotify_id?: string;
+  album_group?: string;
 }
 
 export interface Track {
@@ -52,6 +60,8 @@ export interface Track {
   youtube_id?: string;
   spotify_id?: string;
   video_url?: string;
+  artist_credit?: string;
+  primary_artist_name?: string;
   created_at?: string;
   artist_name?: string;
   album_title?: string;
@@ -77,6 +87,7 @@ export interface DiscoverResult {
 
 export interface SpotifyArtistItem {
   spotify_id: string;
+  local_id?: number;
   name: string;
   avatar_url: string;
   followers: number;
@@ -120,11 +131,20 @@ export interface SpotifyArtistDetailResponse {
   topTracks: SpotifyTrackItem[];
   albums: SpotifyAlbumItem[];
   singles: SpotifyAlbumItem[];
+  relatedArtists?: SpotifyArtistItem[];
 }
 
 export interface SpotifyAlbumDetailResponse {
   album: SpotifyAlbumItem;
   tracks: SpotifyTrackItem[];
+}
+
+export interface SpotifyHomeFeedResponse {
+  configured: boolean;
+  genres: string[];
+  topHits: SpotifyTrackItem[];
+  recommendedMixes: SpotifyAlbumItem[];
+  popularArtists: SpotifyArtistItem[];
 }
 
 export interface HomeResponse {
@@ -142,12 +162,45 @@ export interface ArtistDetailResponse {
   artist: Artist;
   tracks: Track[];
   albums: Album[];
+  relatedArtists?: SpotifyArtistItem[];
 }
 
 export interface AlbumDetailResponse {
   album: Album;
   artist: Artist | null;
   tracks: Track[];
+}
+
+export type MixTransitionPreset = 'Auto' | 'Fade' | 'Rise' | 'Blend';
+export type MixVolumeCurve = 'Smooth crossfade' | 'Overlap' | 'Hard cut';
+export type MixEqMode = 'None' | 'Center bass swap';
+
+export interface MixTransitionConfig {
+  preset: MixTransitionPreset;
+  durationSec: number;
+  volumeCurve: MixVolumeCurve;
+  eqMode: MixEqMode;
+  isCustom: boolean;
+}
+
+export interface JamParticipant {
+  id: string;
+  name: string;
+  isHost: boolean;
+  joinedAt: string;
+}
+
+export interface JamSession {
+  code: string;
+  hostName: string;
+  contextTitle: string;
+  currentTrack: Track | null;
+  isPlaying: boolean;
+  currentTime: number;
+  queue: Track[];
+  participants: JamParticipant[];
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface FeaturedTrack {

@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const { UPLOADS_ROOT, initDb, all, run } = require('./db');
 const { ensureSeedData } = require('./seed');
+const { optionalAuth } = require('./middleware/auth');
 const authRoutes = require('./routes/auth');
 const profileRoutes = require('./routes/profile');
 const libraryRoutes = require('./routes/library');
@@ -78,8 +79,13 @@ function createApp() {
     res.json({ status: 'ok' });
   });
 
-  app.get('/api/home', async (req, res) => {
+  app.get('/api/home', optionalAuth, async (req, res) => {
     try {
+      const userId = req.userId || 0;
+      if (!userId) {
+        return res.json({ playlists: [], artists: [], albums: [] });
+      }
+
       const [playlists, artists, albums, coverRows] = await Promise.all([
         all(
           `SELECT p.id, p.user_id, p.title, p.description, p.cover_url,
@@ -87,10 +93,12 @@ function createApp() {
                   u.display_name AS owner_name
            FROM playlists p
            LEFT JOIN users u ON u.id = p.user_id
-           ORDER BY p.created_at DESC`
+           WHERE p.user_id = ?
+           ORDER BY p.created_at DESC`,
+          [userId]
         ),
         all(
-          `SELECT ar.id, ar.name, ar.bio,
+          `SELECT ar.id, ar.name, ar.bio, ar.spotify_id, ar.wikipedia_url,
                   ar.avatar_url AS raw_avatar_url,
                   COALESCE(
                     NULLIF(ar.avatar_url, ''),
@@ -99,11 +107,22 @@ function createApp() {
                     ''
                   ) AS avatar_url
            FROM artists ar
+           WHERE ar.id IN (
+             SELECT DISTINCT t.artist_id FROM tracks t
+             WHERE t.id IN (
+               SELECT track_id FROM user_likes WHERE user_id = ?
+               UNION
+               SELECT track_id FROM listening_history WHERE user_id = ?
+               UNION
+               SELECT pt.track_id FROM playlist_tracks pt JOIN playlists p ON p.id = pt.playlist_id WHERE p.user_id = ?
+             )
+           )
            ORDER BY ar.id ASC
-           LIMIT 24`
+           LIMIT 24`,
+          [userId, userId, userId]
         ),
         all(
-          `SELECT a.id, a.title, a.artist_id, a.release_year,
+          `SELECT a.id, a.title, a.artist_id, a.release_year, a.spotify_id,
                   a.cover_url AS raw_cover_url,
                   COALESCE(
                     NULLIF(a.cover_url, ''),
@@ -113,15 +132,28 @@ function createApp() {
                   ar.name AS artist_name
            FROM albums a
            LEFT JOIN artists ar ON ar.id = a.artist_id
+           WHERE a.id IN (
+             SELECT DISTINCT t.album_id FROM tracks t
+             WHERE t.album_id IS NOT NULL AND t.id IN (
+               SELECT track_id FROM user_likes WHERE user_id = ?
+               UNION
+               SELECT track_id FROM listening_history WHERE user_id = ?
+               UNION
+               SELECT pt.track_id FROM playlist_tracks pt JOIN playlists p ON p.id = pt.playlist_id WHERE p.user_id = ?
+             )
+           )
            ORDER BY a.release_year DESC, a.id ASC
-           LIMIT 24`
+           LIMIT 24`,
+          [userId, userId, userId]
         ),
         all(
           `SELECT pt.playlist_id, t.cover_url
            FROM playlist_tracks pt
+           JOIN playlists p ON p.id = pt.playlist_id
            JOIN tracks t ON t.id = pt.track_id
-           WHERE t.cover_url IS NOT NULL AND t.cover_url != ''
-           ORDER BY pt.position ASC, pt.added_at ASC`
+           WHERE p.user_id = ? AND t.cover_url IS NOT NULL AND t.cover_url != ''
+           ORDER BY pt.position ASC, pt.added_at ASC`,
+          [userId]
         ),
       ]);
 

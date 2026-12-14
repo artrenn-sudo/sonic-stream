@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, Check, Disc3, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, Check, Disc3, Eye, EyeOff, Sparkles, X } from 'lucide-react';
 import { api, setStoredToken } from '../api/client';
 import type { User } from '../types/music';
 
@@ -27,6 +27,9 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
   const [registerStep, setRegisterStep] = useState<1 | 2>(1);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [displayName, setDisplayName] = useState('');
   const [selectedGenres, setSelectedGenres] = useState<string[]>([
     'Pop',
@@ -55,6 +58,10 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
       }
       if (password.length < 4) {
         setError('Password must be at least 4 characters');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match');
         return;
       }
       setRegisterStep(2);
@@ -267,15 +274,61 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
                 <label className="block text-xs font-medium text-neutral-300 mb-1">
                   Password
                 </label>
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full h-10 px-3 rounded-lg bg-[#121212] text-sm text-white outline-none focus:ring-1 focus:ring-white/40"
-                />
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full h-10 pl-3 pr-10 rounded-lg bg-[#121212] text-sm text-white outline-none focus:ring-1 focus:ring-white/40"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white cursor-pointer"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
               </div>
+
+              {mode === 'register' && (
+                <div>
+                  <label className="block text-xs font-medium text-neutral-300 mb-1">
+                    Confirm Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      required
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full h-10 pl-3 pr-10 rounded-lg bg-[#121212] text-sm text-white outline-none focus:ring-1 focus:ring-white/40"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword((prev) => !prev)}
+                      aria-label={
+                        showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'
+                      }
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white cursor-pointer"
+                    >
+                      {showConfirmPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {error && (
                 <div className="rounded-lg bg-red-500/15 px-3 py-2 text-xs text-red-300">
@@ -293,7 +346,7 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
                   ? 'Please wait...'
                   : mode === 'login'
                     ? 'Log in'
-                    : 'Next: Choose Favorite Genres'}
+                    : 'Create account'}
               </button>
             </form>
 

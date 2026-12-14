@@ -22,6 +22,7 @@ import type {
   SpotifyTrackItem,
   Track,
 } from '../types/music';
+import { ClickableArtists } from './ClickableArtists';
 
 interface SearchViewProps {
   query: string;
@@ -306,9 +307,14 @@ export function SearchView({
                     <h3 className="text-2xl font-black text-white truncate">
                       {topTrack.title}
                     </h3>
-                    <p className="text-xs text-neutral-400 mt-1">
-                      Song • {topTrack.artist_name || 'Artist'}
-                    </p>
+                    <div className="text-xs text-neutral-400 mt-1">
+                      Song •{' '}
+                      <ClickableArtists
+                        artistText={topTrack.artist_name || 'Artist'}
+                        artistId={topTrack.artist_id}
+                        onNavigate={onNavigate}
+                      />
+                    </div>
                     <span
                       className="w-11 h-11 rounded-full text-black flex items-center justify-center absolute right-5 bottom-5 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
                       style={{ backgroundColor: 'var(--accent-color)' }}
@@ -363,21 +369,26 @@ export function SearchView({
                               <Play className="w-3.5 h-3.5 text-white fill-white" />
                             )}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => onPlayTrack(track, results.tracks, `Search: ${trimmed}`)}
-                            className="min-w-0 flex-1 text-left cursor-pointer"
-                          >
-                            <p
-                              className="text-sm font-medium truncate"
-                              style={{ color: isActive ? 'var(--accent-color)' : '#ffffff' }}
+                          <div className="min-w-0 flex-1 text-left">
+                            <button
+                              type="button"
+                              onClick={() => onPlayTrack(track, results.tracks, `Search: ${trimmed}`)}
+                              className="block max-w-full text-left cursor-pointer"
                             >
-                              {track.title}
-                            </p>
-                            <p className="text-xs text-neutral-400 truncate">
-                              {track.artist_name || 'Artist'}
-                            </p>
-                          </button>
+                              <p
+                                className="text-sm font-medium truncate"
+                                style={{ color: isActive ? 'var(--accent-color)' : '#ffffff' }}
+                              >
+                                {track.title}
+                              </p>
+                            </button>
+                            <ClickableArtists
+                              artistText={track.artist_name || 'Artist'}
+                              artistId={track.artist_id}
+                              onNavigate={onNavigate}
+                              className="text-xs text-neutral-400 truncate block"
+                            />
+                          </div>
                           <button
                             type="button"
                             onClick={() => onToggleLike(track)}
@@ -436,22 +447,28 @@ export function SearchView({
                         <Play className="w-3.5 h-3.5 text-white fill-white" />
                       )}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onPlayTrack(track, results.tracks, `Search: ${trimmed}`)}
-                      className="min-w-0 flex-1 text-left cursor-pointer"
-                    >
-                      <p
-                        className="text-sm font-medium truncate"
-                        style={{ color: isActive ? 'var(--accent-color)' : '#ffffff' }}
+                    <div className="min-w-0 flex-1 text-left">
+                      <button
+                        type="button"
+                        onClick={() => onPlayTrack(track, results.tracks, `Search: ${trimmed}`)}
+                        className="block max-w-full text-left cursor-pointer"
                       >
-                        {track.title}
-                      </p>
-                      <p className="text-xs text-neutral-400 truncate">
-                        {track.artist_name || 'Artist'}
+                        <p
+                          className="text-sm font-medium truncate"
+                          style={{ color: isActive ? 'var(--accent-color)' : '#ffffff' }}
+                        >
+                          {track.title}
+                        </p>
+                      </button>
+                      <div className="text-xs text-neutral-400 truncate">
+                        <ClickableArtists
+                          artistText={track.artist_name || 'Artist'}
+                          artistId={track.artist_id}
+                          onNavigate={onNavigate}
+                        />
                         {track.album_title ? ` • ${track.album_title}` : ''}
-                      </p>
-                    </button>
+                      </div>
+                    </div>
                     <button
                       type="button"
                       onClick={() => onToggleLike(track)}
@@ -670,18 +687,22 @@ export function SearchView({
                           <p className="text-sm font-semibold text-white truncate">
                             {item.title}
                           </p>
-                          <p className="text-xs text-neutral-400 truncate">
+                          <div className="text-xs text-neutral-400 truncate">
                             {isRowLoading ? (
                               <span style={{ color: 'var(--accent-color)' }}>
                                 Loading full track...
                               </span>
                             ) : (
                               <>
-                                {item.artist_name}
+                                <ClickableArtists
+                                  artistText={item.artist_name}
+                                  artistSpotifyId={item.artist_spotify_id}
+                                  onNavigate={onNavigate}
+                                />
                                 {item.album_title ? ` • ${item.album_title}` : ''}
                               </>
                             )}
-                          </p>
+                          </div>
                         </div>
 
                         <span className="text-xs font-mono text-neutral-400 tabular-nums w-12 text-right">

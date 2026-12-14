@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlignJustify,
   ArrowDownCircle,
   AudioLines,
+  Check,
   CheckCircle2,
   ChevronRight,
   Clock,
@@ -10,6 +12,7 @@ import {
   FolderPlus,
   Globe,
   Heart,
+  List,
   ListPlus,
   Loader2,
   Lock,
@@ -48,6 +51,7 @@ import {
   ArtistProfileSection,
   mapLocalAlbumsToReleases,
 } from './ArtistProfileSection';
+import { ClickableArtists } from './ClickableArtists';
 import { PlaylistCover } from './PlaylistCover';
 
 interface DetailViewProps {
@@ -172,11 +176,21 @@ export function DetailView({
   const [findMoreSpotify, setFindMoreSpotify] = useState<SpotifyTrackItem[]>([]);
   const [findMoreLoading, setFindMoreLoading] = useState(false);
 
+  // Playlist Search-in-Playlist & View as (List vs Compact)
+  const [playlistSearchOpen, setPlaylistSearchOpen] = useState(false);
+  const [playlistFilterQuery, setPlaylistFilterQuery] = useState('');
+  const [viewMode, setViewMode] = useState<'list' | 'compact'>('list');
+  const [viewAsMenuOpen, setViewAsMenuOpen] = useState(false);
+  const viewAsRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
       if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
         setMoreMenuOpen(false);
         setActiveSubmenu(null);
+      }
+      if (viewAsRef.current && !viewAsRef.current.contains(e.target as Node)) {
+        setViewAsMenuOpen(false);
       }
     };
     window.addEventListener('mousedown', onOutside);
@@ -536,6 +550,26 @@ export function DetailView({
     setAddingTrackKey(spTrack.spotify_id);
     try {
       const { track: ensured } = await api.ensureSpotifyTrack(spTrack);
+      const alreadyInList = tracks.some(
+        (t) =>
+          t.id === ensured.id ||
+          (Boolean(spTrack.spotify_id) && t.spotify_id === spTrack.spotify_id)
+      );
+      if (alreadyInList) {
+        onShowToast(`"${spTrack.title}" is already in this playlist`);
+        return;
+      }
+
+      if (!isOwner) {
+        // Ephemeral session edit for non-owned playlists
+        setTracks((prev) => [...prev, ensured]);
+        setRecommendedTracks((prev) =>
+          prev.filter((r) => r.spotify_id !== spTrack.spotify_id)
+        );
+        onShowToast(`Added "${spTrack.title}" for this session`);
+        return;
+      }
+
       const res = await api.addTrackToPlaylist(playlist.id, ensured.id);
       if (res.duplicate) {
         onShowToast(`"${spTrack.title}" is already in this playlist`);
@@ -562,6 +596,18 @@ export function DetailView({
     }
     setAddingTrackKey(`local-${localTrack.id}`);
     try {
+      const alreadyInList = tracks.some((t) => t.id === localTrack.id);
+      if (alreadyInList) {
+        onShowToast(`"${localTrack.title}" is already in this playlist`);
+        return;
+      }
+
+      if (!isOwner) {
+        setTracks((prev) => [...prev, localTrack]);
+        onShowToast(`Added "${localTrack.title}" for this session`);
+        return;
+      }
+
       const res = await api.addTrackToPlaylist(playlist.id, localTrack.id);
       if (res.duplicate) {
         onShowToast(`"${localTrack.title}" is already in this playlist`);
@@ -614,6 +660,9 @@ export function DetailView({
           name={artist.name}
           avatarUrl={fallbackAvatar}
           bio={artist.bio}
+          wikipediaUrl={artist.wikipedia_url}
+          releaseCount={artist.release_count}
+          debutYear={artist.debut_year}
           followers={artist.followers || 0}
           genres={artist.genres || []}
           localArtistId={artist.id}
@@ -671,6 +720,17 @@ export function DetailView({
       p.id !== playlist?.id &&
       p.title.toLowerCase().includes(otherPlaylistFilter.trim().toLowerCase())
   );
+
+  const displayedTracks = useMemo(() => {
+    const q = playlistFilterQuery.trim().toLowerCase();
+    if (!q || route.type !== 'playlist') return tracks;
+    return tracks.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        (t.artist_name || '').toLowerCase().includes(q) ||
+        (t.album_title || '').toLowerCase().includes(q)
+    );
+  }, [tracks, playlistFilterQuery, route.type]);
 
   return (
     <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar">
@@ -771,7 +831,24 @@ export function DetailView({
                   {route.type === 'playlist' && playlist?.description && (
                     <p className="text-sm text-neutral-300 mt-2">{playlist.description}</p>
                   )}
-                  <p className="text-xs font-medium text-neutral-300 mt-2">{subtitle}</p>
+                  <p className="text-xs font-medium text-neutral-300 mt-2 flex items-center justify-center sm:justify-start gap-1.5 flex-wrap">
+                    {route.type === 'album' && album ? (
+                      <>
+                        <ClickableArtists
+                          artistText={album.artist_name || artist?.name || 'Artist'}
+                          artistId={album.artist_id}
+                          onNavigate={onNavigate}
+                          className="font-bold text-white"
+                        />
+                        {album.release_year && <span>• {album.release_year}</span>}
+                        <span>
+                          • {tracks.length} song{tracks.length === 1 ? '' : 's'}
+                        </span>
+                      </>
+                    ) : (
+                      subtitle
+                    )}
+                  </p>
                 </>
               )}
             </div>
@@ -779,6 +856,7 @@ export function DetailView({
 
           {/* Sleek Spotify-Style Action Bar */}
           <div className="px-6 py-4 flex items-center justify-between gap-4 flex-wrap">
+            {/* Left Cluster: Play, Shuffle, Mix, Download, Invite Collaborators, ... */}
             <div className="flex items-center gap-3.5 flex-wrap">
               {tracks.length > 0 && (
                 <button
@@ -814,6 +892,31 @@ export function DetailView({
                 </div>
               )}
 
+              {route.type === 'playlist' && (
+                <div className="relative flex flex-col items-center">
+                  <button
+                    type="button"
+                    onClick={() => setMixingEnabled(!isMixingEnabled)}
+                    title={
+                      isMixingEnabled
+                        ? 'Turn off Dual-Deck Mixing'
+                        : 'Turn on Dual-Deck Mixing (5s Blend)'
+                    }
+                    className={`px-3.5 h-8 rounded-full border flex items-center gap-1.5 text-xs font-bold transition-all cursor-pointer ${
+                      isMixingEnabled
+                        ? 'bg-[#1DB954]/15 border-[#1DB954]/50 text-[#1DB954]'
+                        : 'bg-white/10 border-transparent text-white hover:bg-white/20'
+                    }`}
+                  >
+                    <SlidersVertical className="w-3.5 h-3.5" />
+                    <span>Mix</span>
+                  </button>
+                  {isMixingEnabled && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#1DB954] mt-1 shadow-[0_0_8px_#1DB954]" />
+                  )}
+                </div>
+              )}
+
               {(route.type === 'album' || route.type === 'playlist') &&
                 tracks.length > 0 && (
                   <button
@@ -827,7 +930,7 @@ export function DetailView({
                           ? 'Download entire album'
                           : 'Download playlist'
                     }
-                    className={`h-9 px-3 rounded-full flex items-center gap-1.5 text-xs font-bold transition-all cursor-pointer ${
+                    className={`h-9 px-2.5 rounded-full flex items-center gap-1.5 text-xs font-bold transition-all cursor-pointer ${
                       allCollectionCached
                         ? 'text-[#1DB954] bg-[#1DB954]/15'
                         : batchDownloading
@@ -1116,56 +1219,94 @@ export function DetailView({
               )}
             </div>
 
-            {/* Clean Playlist Pill Buttons (+ Add, Mix, Name & details) */}
+            {/* Right Cluster: Search-in-playlist + Spotify View as (List / Compact) */}
             {route.type === 'playlist' && (
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFindMoreOpen(true);
-                    window.setTimeout(() => {
-                      findMoreRef.current?.scrollIntoView({ behavior: 'smooth' });
-                    }, 60);
-                  }}
-                  className="px-3.5 h-8 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold text-white flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add</span>
-                </button>
-
-                <div className="relative flex flex-col items-center">
+              <div className="flex items-center gap-2">
+                {playlistSearchOpen ? (
+                  <div className="relative flex items-center">
+                    <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={playlistFilterQuery}
+                      onChange={(e) => setPlaylistFilterQuery(e.target.value)}
+                      placeholder="Search in playlist"
+                      autoFocus
+                      className="h-8 w-44 pl-8 pr-7 rounded-md bg-[#242424] text-xs text-white placeholder:text-neutral-400 outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlaylistFilterQuery('');
+                        setPlaylistSearchOpen(false);
+                      }}
+                      className="absolute right-2 text-neutral-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
-                    onClick={() => setMixingEnabled(!isMixingEnabled)}
-                    title={
-                      isMixingEnabled
-                        ? 'Turn off Dual-Deck Mixing'
-                        : 'Turn on Dual-Deck Mixing'
-                    }
-                    className={`px-3.5 h-8 rounded-full border flex items-center gap-1.5 text-xs font-bold transition-all cursor-pointer ${
-                      isMixingEnabled
-                        ? 'bg-[#1DB954]/15 border-[#1DB954]/50 text-[#1DB954]'
-                        : 'bg-white/10 border-transparent text-white hover:bg-white/20'
-                    }`}
+                    onClick={() => setPlaylistSearchOpen(true)}
+                    title="Search in playlist"
+                    className="w-8 h-8 rounded-full hover:bg-white/10 text-neutral-300 hover:text-white flex items-center justify-center cursor-pointer"
                   >
-                    <SlidersVertical className="w-3.5 h-3.5" />
-                    <span>Mix</span>
-                  </button>
-                  {isMixingEnabled && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#1DB954] mt-1 shadow-[0_0_8px_#1DB954]" />
-                  )}
-                </div>
-
-                {isOwner && (
-                  <button
-                    type="button"
-                    onClick={() => setIsEditing((prev) => !prev)}
-                    className="px-3.5 h-8 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold text-white flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                    <span>Name &amp; details</span>
+                    <Search className="w-4 h-4" />
                   </button>
                 )}
+
+                <div className="relative" ref={viewAsRef}>
+                  <button
+                    type="button"
+                    onClick={() => setViewAsMenuOpen((prev) => !prev)}
+                    className="h-8 px-2.5 rounded-md hover:bg-white/10 text-xs font-medium text-neutral-300 hover:text-white flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>{viewMode === 'compact' ? 'Compact' : 'List'}</span>
+                    <AlignJustify className="w-4 h-4" />
+                  </button>
+
+                  {viewAsMenuOpen && (
+                    <div className="absolute right-0 mt-1.5 w-44 rounded-md bg-[#282828] shadow-2xl py-1.5 z-50 text-xs">
+                      <p className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                        View as
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setViewMode('list');
+                          setViewAsMenuOpen(false);
+                        }}
+                        className={`w-full px-3 py-2 text-left hover:bg-white/10 flex items-center justify-between cursor-pointer ${
+                          viewMode === 'list' ? 'text-[#1DB954] font-bold' : 'text-neutral-200'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <List className="w-3.5 h-3.5" />
+                          <span>List</span>
+                        </span>
+                        {viewMode === 'list' && <Check className="w-3.5 h-3.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setViewMode('compact');
+                          setViewAsMenuOpen(false);
+                        }}
+                        className={`w-full px-3 py-2 text-left hover:bg-white/10 flex items-center justify-between cursor-pointer ${
+                          viewMode === 'compact'
+                            ? 'text-[#1DB954] font-bold'
+                            : 'text-neutral-200'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <AlignJustify className="w-3.5 h-3.5" />
+                          <span>Compact</span>
+                        </span>
+                        {viewMode === 'compact' && <Check className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -1191,7 +1332,7 @@ export function DetailView({
                 </div>
 
                 <div className="mt-1">
-                  {tracks.map((track, idx) => {
+                  {displayedTracks.map((track, idx) => {
                     const isRowLoading =
                       Boolean(track.spotify_id) && loadingSpotifyId === track.spotify_id;
                     const isActive =
@@ -1199,13 +1340,15 @@ export function DetailView({
                       (Boolean(track.spotify_id) &&
                         currentTrack?.spotify_id === track.spotify_id);
                     const isCached = isTrackReadyOnDisk(track);
-                    const nextTr = idx < tracks.length - 1 ? tracks[idx + 1] : null;
+                    const nextTr =
+                      idx < displayedTracks.length - 1 ? displayedTracks[idx + 1] : null;
                     const showAutoMixPill = showMixMode && nextTr !== null;
                     const pairCfg =
                       showAutoMixPill && nextTr
                         ? getTransitionForPair(track, nextTr)
                         : null;
                     const trackCover = track.cover_url || album?.cover_url || '';
+                    const isCompact = route.type === 'playlist' && viewMode === 'compact';
 
                     return (
                       <div key={`${track.id}-${track.spotify_id || idx}`}>
@@ -1217,10 +1360,14 @@ export function DetailView({
                               track,
                               e.clientX,
                               e.clientY,
-                              isOwner && playlist ? playlist.id : undefined
+                              route.type === 'playlist' && playlist
+                                ? playlist.id
+                                : undefined
                             );
                           }}
-                          className={`w-full grid ${gridColsClass} gap-4 px-3 py-2 rounded-md hover:bg-white/[0.08] items-center text-left group transition-colors`}
+                          className={`w-full grid ${gridColsClass} gap-4 px-3 ${
+                            isCompact ? 'py-1.5' : 'py-2'
+                          } rounded-md hover:bg-white/[0.08] items-center text-left group transition-colors`}
                         >
                           <button
                             type="button"
@@ -1261,13 +1408,13 @@ export function DetailView({
                             </button>
                           )}
 
-                          <button
-                            type="button"
-                            onClick={() => onPlayTrack(track, tracks, title)}
-                            className="min-w-0 flex items-center gap-3 text-left cursor-pointer"
-                          >
-                            {route.type !== 'album' && (
-                              <div className="w-10 h-10 rounded overflow-hidden bg-[#282828] shrink-0 flex items-center justify-center">
+                          <div className="min-w-0 flex items-center gap-3">
+                            {route.type !== 'album' && !isCompact && (
+                              <button
+                                type="button"
+                                onClick={() => onPlayTrack(track, tracks, title)}
+                                className="w-10 h-10 rounded overflow-hidden bg-[#282828] shrink-0 flex items-center justify-center cursor-pointer"
+                              >
                                 {trackCover ? (
                                   <img
                                     src={resolveMediaUrl(trackCover)}
@@ -1277,35 +1424,44 @@ export function DetailView({
                                 ) : (
                                   <Disc3 className="w-4 h-4 text-neutral-400" />
                                 )}
-                              </div>
+                              </button>
                             )}
 
                             <div className="min-w-0 flex-1">
-                              <p
-                                className="text-sm font-medium truncate"
-                                style={{
-                                  color: isActive ? 'var(--accent-color)' : '#ffffff',
-                                }}
+                              <button
+                                type="button"
+                                onClick={() => onPlayTrack(track, tracks, title)}
+                                className="block max-w-full text-left cursor-pointer"
                               >
-                                {track.title}
-                              </p>
+                                <p
+                                  className="text-sm font-medium truncate"
+                                  style={{
+                                    color: isActive ? 'var(--accent-color)' : '#ffffff',
+                                  }}
+                                >
+                                  {track.title}
+                                </p>
+                              </button>
                               <div className="flex items-center gap-1.5 text-xs text-neutral-400 truncate">
                                 {(route.type === 'album' || route.type === 'playlist') &&
                                   isCached && (
                                     <CheckCircle2 className="w-3.5 h-3.5 text-[#1DB954] shrink-0" />
                                   )}
-                                <span className="truncate">
-                                  {isRowLoading ? (
-                                    <span style={{ color: 'var(--accent-color)' }}>
-                                      Loading full track...
-                                    </span>
-                                  ) : (
-                                    track.artist_name || artist?.name || 'Artist'
-                                  )}
-                                </span>
+                                {isRowLoading ? (
+                                  <span style={{ color: 'var(--accent-color)' }}>
+                                    Loading full track...
+                                  </span>
+                                ) : (
+                                  <ClickableArtists
+                                    artistText={track.artist_name || artist?.name || 'Artist'}
+                                    artistId={track.artist_id}
+                                    onNavigate={onNavigate}
+                                    className="truncate"
+                                  />
+                                )}
                               </div>
                             </div>
-                          </button>
+                          </div>
 
                           <span className="text-xs text-neutral-400 truncate">
                             {track.album_title || album?.title || 'Single'}
@@ -1343,7 +1499,9 @@ export function DetailView({
                                     track,
                                     e.clientX,
                                     e.clientY,
-                                    isOwner && playlist ? playlist.id : undefined
+                                    route.type === 'playlist' && playlist
+                                      ? playlist.id
+                                      : undefined
                                   )
                                 }
                                 title="More options"
@@ -1482,9 +1640,12 @@ export function DetailView({
                                     <p className="text-sm font-medium text-white truncate">
                                       {lt.title}
                                     </p>
-                                    <p className="text-xs text-neutral-400 truncate">
-                                      {lt.artist_name || 'Artist'}
-                                    </p>
+                                    <ClickableArtists
+                                      artistText={lt.artist_name || 'Artist'}
+                                      artistId={lt.artist_id}
+                                      onNavigate={onNavigate}
+                                      className="text-xs text-neutral-400 truncate block"
+                                    />
                                   </div>
                                 </div>
 
@@ -1523,9 +1684,14 @@ export function DetailView({
                                     <p className="text-sm font-medium text-white truncate">
                                       {st.title}
                                     </p>
-                                    <p className="text-xs text-neutral-400 truncate">
-                                      {st.artist_name} • {st.album_title}
-                                    </p>
+                                    <div className="text-xs text-neutral-400 truncate">
+                                      <ClickableArtists
+                                        artistText={st.artist_name}
+                                        artistSpotifyId={st.artist_spotify_id}
+                                        onNavigate={onNavigate}
+                                      />
+                                      <span> • {st.album_title}</span>
+                                    </div>
                                   </div>
                                 </div>
 
@@ -1628,9 +1794,12 @@ export function DetailView({
                                 <p className="text-sm font-medium text-white truncate">
                                   {rec.title}
                                 </p>
-                                <p className="text-xs text-neutral-400 truncate">
-                                  {rec.artist_name}
-                                </p>
+                                <ClickableArtists
+                                  artistText={rec.artist_name}
+                                  artistSpotifyId={rec.artist_spotify_id}
+                                  onNavigate={onNavigate}
+                                  className="text-xs text-neutral-400 truncate block"
+                                />
                               </div>
                               <span className="hidden sm:block text-xs text-neutral-400 truncate max-w-[180px]">
                                 {rec.album_title}

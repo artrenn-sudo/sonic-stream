@@ -3,8 +3,14 @@ import { AnimatePresence, Reorder, motion } from 'framer-motion';
 import { Disc3, GripVertical, Play, Trash2, X } from 'lucide-react';
 import { resolveMediaUrl } from '../api/client';
 import { usePlayer } from '../context/PlayerContext';
+import type { RouteView } from '../types/music';
+import { ClickableArtists } from './ClickableArtists';
 
-export function QueuePanel() {
+interface QueuePanelProps {
+  onNavigate: (view: RouteView) => void;
+}
+
+export function QueuePanel({ onNavigate }: QueuePanelProps) {
   const {
     currentTrack,
     recentlyPlayed,
@@ -111,9 +117,12 @@ export function QueuePanel() {
                       <p className="text-xs font-semibold text-white truncate">
                         {track.title}
                       </p>
-                      <p className="text-[11px] text-neutral-400 truncate">
-                        {track.artist_name || 'Artist'}
-                      </p>
+                      <ClickableArtists
+                        artistText={track.artist_name || 'Artist'}
+                        artistId={track.artist_id}
+                        onNavigate={onNavigate}
+                        className="text-[11px] text-neutral-400 truncate block"
+                      />
                     </div>
                     <Play className="w-3.5 h-3.5 text-white opacity-0 group-hover:opacity-100 shrink-0 fill-white" />
                   </button>
@@ -142,9 +151,12 @@ export function QueuePanel() {
                       >
                         {currentTrack.title}
                       </p>
-                      <p className="text-xs text-neutral-400 truncate">
-                        {currentTrack.artist_name || 'Artist'}
-                      </p>
+                      <ClickableArtists
+                        artistText={currentTrack.artist_name || 'Artist'}
+                        artistId={currentTrack.artist_id}
+                        onNavigate={onNavigate}
+                        className="text-xs text-neutral-400 truncate block"
+                      />
                     </div>
                   </div>
                 ) : (

@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { DATA_ROOT } = require('../db');
+const { fetchWikipediaArtistBio } = require('./wikipedia');
 
 function parseEnvFile(filePath) {
   if (!filePath || !fs.existsSync(filePath)) return;
@@ -120,6 +121,17 @@ async function spotifyGet(endpointPath) {
   return res.json();
 }
 
+function classifyReleaseLabel(albumType, totalTracks, title) {
+  const group = String(albumType || 'album').toLowerCase();
+  if (group === 'single') {
+    if (Number(totalTracks) >= 4 || /\b(ep|mini album)\b/i.test(String(title || ''))) {
+      return 'EP';
+    }
+    return 'Single';
+  }
+  return 'Album';
+}
+
 function mapSpotifyTrack(item, fallbackAlbum) {
   const album = item.album || fallbackAlbum || {};
   const images = Array.isArray(album.images) ? album.images : [];
@@ -135,23 +147,28 @@ function mapSpotifyTrack(item, fallbackAlbum) {
     album_spotify_id: album.id || '',
     cover_url: images[0]?.url || '',
     duration_sec: Math.max(0, Math.round((Number(item.duration_ms) || 0) / 1000)),
+    popularity: Number(item.popularity) || 0,
   };
 }
 
 function mapSpotifyAlbum(item) {
   const images = Array.isArray(item.images) ? item.images : [];
   const primaryArtist = Array.isArray(item.artists) && item.artists[0] ? item.artists[0] : {};
+  const title = item.name || 'Album';
+  const albumGroup = item.album_group || item.album_type || 'album';
+  const totalTracks = Number(item.total_tracks) || 0;
   return {
     spotify_id: item.id,
-    title: item.name || 'Album',
+    title,
     artist_name: Array.isArray(item.artists)
       ? item.artists.map((a) => a.name).join(', ')
       : primaryArtist.name || 'Artist',
     artist_spotify_id: primaryArtist.id || '',
     cover_url: images[0]?.url || '',
     release_year: item.release_date ? Number(String(item.release_date).slice(0, 4)) || null : null,
-    album_group: item.album_group || item.album_type || 'album',
-    total_tracks: Number(item.total_tracks) || 0,
+    album_group: albumGroup,
+    total_tracks: totalTracks,
+    release_label: classifyReleaseLabel(albumGroup, totalTracks, title),
   };
 }
 
@@ -338,13 +355,32 @@ async function getSpotifyArtistProfile(spotifyId) {
     }
   }
 
-  const relatedArtists = await fetchRelatedSpotifyArtists(
-    cleanId,
-    artist.name,
-    artist.genres
-  );
+  const [relatedArtists, wikiInfo] = await Promise.all([
+    fetchRelatedSpotifyArtists(cleanId, artist.name, artist.genres),
+    fetchWikipediaArtistBio(artist.name),
+  ]);
 
-  const profileData = { artist, topTracks, albums, singles, relatedArtists };
+  const allYears = [...albums, ...singles]
+    .map((r) => r.release_year)
+    .filter((y) => typeof y === 'number' && y > 1900);
+  const debutYear = allYears.length > 0 ? Math.min(...allYears) : null;
+  const releaseCount = albums.length + singles.length;
+
+  const enrichedArtist = {
+    ...artist,
+    bio: wikiInfo?.bio || '',
+    wikipedia_url: wikiInfo?.wikipedia_url || '',
+    release_count: releaseCount,
+    debut_year: debutYear,
+  };
+
+  const profileData = {
+    artist: enrichedArtist,
+    topTracks,
+    albums,
+    singles,
+    relatedArtists,
+  };
   artistProfileCache.set(cleanId, { timestamp: Date.now(), data: profileData });
   return profileData;
 }
@@ -434,6 +470,13 @@ async function getSpotifyRecommendations(seedQuery, excludeTitles = [], limit = 
   return out;
 }
 
+const SPAM_KEYWORDS_REGEX =
+  /\b(ballet|karaoke|lullaby|kids|tribute|instrumental|ringtone|workout mix|piano cover|bada)\b/i;
+
+function isNoisyTitle(text) {
+  return SPAM_KEYWORDS_REGEX.test(String(text || ''));
+}
+
 async function getPersonalizedHomeFeed(rawGenres = []) {
   const { configured } = getCredentials();
   const cleanGenres = rawGenres
@@ -462,11 +505,11 @@ async function getPersonalizedHomeFeed(rawGenres = []) {
   const genreQueries = activeGenres.slice(0, 3);
   const requests = [
     spotifyGet(
-      `/search?q=${encodeURIComponent(`${genreQueries[0]} hits`)}&type=track,album,artist&market=US&limit=8`
+      `/search?q=${encodeURIComponent(`${genreQueries[0]} hits`)}&type=track,album,artist&market=US&limit=10`
     ),
     ...genreQueries.slice(1).map((g) =>
       spotifyGet(
-        `/search?q=${encodeURIComponent(g)}&type=track,album,artist&market=US&limit=6`
+        `/search?q=${encodeURIComponent(g)}&type=track,album,artist&market=US&limit=8`
       )
     ),
   ];
@@ -476,7 +519,7 @@ async function getPersonalizedHomeFeed(rawGenres = []) {
   const seenAlbums = new Set();
   const seenArtists = new Set();
 
-  const topHits = [];
+  const rawTopHits = [];
   const recommendedMixes = [];
   const popularArtists = [];
 
@@ -486,15 +529,21 @@ async function getPersonalizedHomeFeed(rawGenres = []) {
 
     for (const tr of val.tracks?.items || []) {
       const mapped = mapSpotifyTrack(tr);
+      if (isNoisyTitle(mapped.title) || isNoisyTitle(mapped.artist_name) || isNoisyTitle(mapped.album_title)) {
+        continue;
+      }
       const key = `${normalizeName(mapped.title)}::${normalizeName(mapped.artist_name)}`;
-      if (!seenTracks.has(key) && topHits.length < 10) {
+      if (!seenTracks.has(key)) {
         seenTracks.add(key);
-        topHits.push(mapped);
+        rawTopHits.push(mapped);
       }
     }
 
     for (const al of val.albums?.items || []) {
       const mapped = mapSpotifyAlbum(al);
+      if (isNoisyTitle(mapped.title) || isNoisyTitle(mapped.artist_name)) {
+        continue;
+      }
       const key = normalizeName(mapped.title);
       if (!seenAlbums.has(key) && recommendedMixes.length < 12) {
         seenAlbums.add(key);
@@ -504,6 +553,9 @@ async function getPersonalizedHomeFeed(rawGenres = []) {
 
     for (const ar of val.artists?.items || []) {
       const mapped = mapSpotifyArtist(ar);
+      if (isNoisyTitle(mapped.name)) {
+        continue;
+      }
       const key = normalizeName(mapped.name);
       if (!seenArtists.has(key) && mapped.avatar_url && popularArtists.length < 12) {
         seenArtists.add(key);
@@ -511,6 +563,9 @@ async function getPersonalizedHomeFeed(rawGenres = []) {
       }
     }
   }
+
+  rawTopHits.sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
+  const topHits = rawTopHits.slice(0, 12);
 
   const payload = {
     configured: true,
@@ -601,4 +656,5 @@ module.exports = {
   findSpotifyAlbumByTitle,
   getSpotifyRecommendations,
   getPersonalizedHomeFeed,
+  classifyReleaseLabel,
 };

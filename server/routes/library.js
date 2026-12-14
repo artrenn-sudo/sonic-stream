@@ -9,7 +9,9 @@ const {
   findSpotifyAlbumByTitle,
   getSpotifyArtistProfile,
   getSpotifyAlbumDetail,
+  classifyReleaseLabel,
 } = require('../services/spotify');
+const { fetchWikipediaArtistBio } = require('../services/wikipedia');
 
 const router = express.Router();
 
@@ -37,6 +39,60 @@ function withLikedFlag(rows) {
     is_cached: isTrackFileCached(row),
   }));
 }
+
+router.get('/playlists', optionalAuth, async (req, res) => {
+  try {
+    if (!req.userId) {
+      return res.json({ playlists: [] });
+    }
+    const playlists = await all(
+      `SELECT p.id, p.user_id, p.title, p.description, p.cover_url,
+              p.is_public, p.folder_name, p.created_at,
+              u.display_name AS owner_name
+       FROM playlists p
+       LEFT JOIN users u ON u.id = p.user_id
+       WHERE p.user_id = ?
+       ORDER BY p.created_at DESC`,
+      [req.userId]
+    );
+    return res.json({ playlists });
+  } catch (err) {
+    console.error('Get playlists error:', err);
+    return res.status(500).json({ error: 'Failed to load playlists' });
+  }
+});
+
+router.get('/artists/resolve', async (req, res) => {
+  try {
+    const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+    if (!name) {
+      return res.status(400).json({ error: 'Artist name is required' });
+    }
+
+    const local = await get(
+      'SELECT id, spotify_id FROM artists WHERE name = ? COLLATE NOCASE LIMIT 1',
+      [name]
+    );
+    if (local) {
+      if (local.spotify_id) {
+        return res.json({ type: 'artist', id: local.id, spotifyId: local.spotify_id });
+      }
+      return res.json({ type: 'artist', id: local.id });
+    }
+
+    if (getCredentials().configured) {
+      const spMatch = await findSpotifyArtistByName(name);
+      if (spMatch?.spotify_id) {
+        return res.json({ type: 'spotify-artist', spotifyId: spMatch.spotify_id });
+      }
+    }
+
+    return res.status(404).json({ error: 'Artist not found' });
+  } catch (err) {
+    console.error('Resolve artist error:', err);
+    return res.status(500).json({ error: 'Failed to resolve artist' });
+  }
+});
 
 router.get('/playlists/:id', optionalAuth, async (req, res) => {
   try {
@@ -249,7 +305,7 @@ router.delete('/playlists/:id/tracks/:trackId', requireAuth, async (req, res) =>
 router.get('/artists/:id', optionalAuth, async (req, res) => {
   try {
     const artist = await get(
-      'SELECT id, name, avatar_url, bio, spotify_id FROM artists WHERE id = ?',
+      'SELECT id, name, avatar_url, bio, spotify_id, wikipedia_url FROM artists WHERE id = ?',
       [req.params.id]
     );
     if (!artist) {
@@ -293,10 +349,27 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
     ]);
 
     let mergedTracks = withLikedFlag(tracks);
-    let mergedAlbums = albums.map((a) => ({ ...a, album_group: 'album' }));
+    let mergedAlbums = albums.map((a) => ({
+      ...a,
+      album_group: 'album',
+      release_label: 'Album',
+    }));
     let relatedArtists = [];
     let artistFollowers = 0;
     let artistGenres = [];
+    let debutYear = null;
+    let releaseCount = mergedAlbums.length;
+    let wikipediaUrl = artist.wikipedia_url || '';
+
+    const needsWiki =
+      !artist.bio ||
+      /catalog$/i.test(artist.bio.trim()) ||
+      /on SonicStream$/i.test(artist.bio.trim()) ||
+      /\d+\s+followers/i.test(artist.bio.trim());
+
+    const wikiPromise = needsWiki
+      ? fetchWikipediaArtistBio(artist.name).catch(() => null)
+      : Promise.resolve(null);
 
     // Always hydrate full Spotify discography & top tracks for local artists
     if (getCredentials().configured) {
@@ -316,35 +389,36 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
           artistFollowers = spProfile.artist.followers || 0;
           artistGenres = spProfile.artist.genres || [];
           relatedArtists = spProfile.relatedArtists || [];
+          if (!wikipediaUrl && spProfile.artist.wikipedia_url) {
+            wikipediaUrl = spProfile.artist.wikipedia_url;
+          }
           const hdAvatar = spProfile.artist.avatar_url || fallbackAvatar || '';
-          const genreText =
-            spProfile.artist.genres && spProfile.artist.genres.length > 0
-              ? spProfile.artist.genres.slice(0, 3).join(', ')
-              : '';
-          const followersText = spProfile.artist.followers
-            ? `${spProfile.artist.followers.toLocaleString()} followers`
-            : '';
-          const spBio = [followersText, genreText].filter(Boolean).join(' • ');
 
-          const shouldUpdateBio =
-            !artist.bio ||
-            /catalog$/i.test(artist.bio.trim()) ||
-            /on SonicStream$/i.test(artist.bio.trim());
-          const nextBio = shouldUpdateBio && spBio ? spBio : artist.bio;
+          const wikiRes = await wikiPromise;
+          const nextBio =
+            (wikiRes && wikiRes.bio) ||
+            spProfile.artist.bio ||
+            artist.bio ||
+            '';
+          if (wikiRes?.wikipedia_url) {
+            wikipediaUrl = wikiRes.wikipedia_url;
+          }
           const nextAvatar = hdAvatar || artist.avatar_url;
 
           if (
             nextAvatar !== artist.avatar_url ||
             nextBio !== artist.bio ||
-            artist.spotify_id !== targetSpotifyId
+            artist.spotify_id !== targetSpotifyId ||
+            wikipediaUrl !== (artist.wikipedia_url || '')
           ) {
             await run(
-              'UPDATE artists SET avatar_url = ?, bio = ?, spotify_id = ? WHERE id = ?',
-              [nextAvatar, nextBio, targetSpotifyId, artist.id]
+              'UPDATE artists SET avatar_url = ?, bio = ?, spotify_id = ?, wikipedia_url = ? WHERE id = ?',
+              [nextAvatar, nextBio, targetSpotifyId, wikipediaUrl, artist.id]
             );
             artist.avatar_url = nextAvatar;
             artist.bio = nextBio;
             artist.spotify_id = targetSpotifyId;
+            artist.wikipedia_url = wikipediaUrl;
           }
 
           const allSpAlbums = [...spProfile.albums, ...spProfile.singles];
@@ -359,6 +433,13 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
             );
             if (foundSpAl) {
               localAl.album_group = foundSpAl.album_group || 'album';
+              localAl.release_label =
+                foundSpAl.release_label ||
+                classifyReleaseLabel(
+                  foundSpAl.album_group,
+                  foundSpAl.total_tracks,
+                  localAl.title
+                );
               const updatedCover = localAl.cover_url || foundSpAl.cover_url;
               const updatedSpId = localAl.spotify_id || foundSpAl.spotify_id;
               if (
@@ -430,6 +511,9 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
                 artist_name: artist.name,
                 spotify_id: spAl.spotify_id,
                 album_group: spAl.album_group || 'album',
+                release_label:
+                  spAl.release_label ||
+                  classifyReleaseLabel(spAl.album_group, spAl.total_tracks, spAl.title),
               });
             }
           });
@@ -437,7 +521,25 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
       } catch (spErr) {
         console.warn('Spotify artist auto-hydration skipped:', spErr.message);
       }
+    } else {
+      const wikiRes = await wikiPromise;
+      if (wikiRes?.bio) {
+        wikipediaUrl = wikiRes.wikipedia_url || wikipediaUrl;
+        await run('UPDATE artists SET bio = ?, wikipedia_url = ? WHERE id = ?', [
+          wikiRes.bio,
+          wikipediaUrl,
+          artist.id,
+        ]);
+        artist.bio = wikiRes.bio;
+        artist.wikipedia_url = wikipediaUrl;
+      }
     }
+
+    const years = mergedAlbums
+      .map((a) => a.release_year)
+      .filter((y) => typeof y === 'number' && y > 1900);
+    debutYear = years.length > 0 ? Math.min(...years) : null;
+    releaseCount = mergedAlbums.length;
 
     if (relatedArtists.length === 0) {
       const localRelated = await all(
@@ -463,6 +565,9 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
         ...artist,
         followers: artistFollowers,
         genres: artistGenres,
+        wikipedia_url: wikipediaUrl,
+        release_count: releaseCount,
+        debut_year: debutYear,
         avatar_url:
           artist.avatar_url ||
           mergedTracks.find((t) => t.cover_url)?.cover_url ||
@@ -689,13 +794,17 @@ router.post('/likes/:trackId', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/history/:trackId', async (req, res) => {
+router.post('/history/:trackId', optionalAuth, async (req, res) => {
   try {
     const trackId = Number(req.params.trackId);
     if (!trackId) {
       return res.status(400).json({ error: 'Invalid trackId' });
     }
-    await run('INSERT INTO listening_history (track_id) VALUES (?)', [trackId]);
+    const userId = req.userId || 0;
+    await run('INSERT INTO listening_history (track_id, user_id) VALUES (?, ?)', [
+      trackId,
+      userId,
+    ]);
     await run('UPDATE tracks SET play_count = COALESCE(play_count, 0) + 1 WHERE id = ?', [
       trackId,
     ]);
@@ -709,6 +818,9 @@ router.post('/history/:trackId', async (req, res) => {
 router.get('/stats', optionalAuth, async (req, res) => {
   try {
     const userId = req.userId || 0;
+    if (!userId) {
+      return res.json({ recentlyPlayed: [], topTracks: [], topArtists: [] });
+    }
     const [recentlyPlayed, topTracksRaw, topArtistsRaw] = await Promise.all([
       all(
         `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
@@ -724,10 +836,11 @@ router.get('/stats', optionalAuth, async (req, res) => {
          LEFT JOIN artists ar ON ar.id = t.artist_id
          LEFT JOIN albums al ON al.id = t.album_id
          LEFT JOIN user_likes ul ON ul.track_id = t.id AND ul.user_id = ?
+         WHERE lh.user_id = ?
          GROUP BY t.id
          ORDER BY MAX(lh.id) DESC
          LIMIT 30`,
-        [userId]
+        [userId, userId]
       ),
       all(
         `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
@@ -736,15 +849,18 @@ router.get('/stats', optionalAuth, async (req, res) => {
                 COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
                 ar.name AS primary_artist_name,
                 al.title AS album_title,
+                COUNT(lh.id) AS user_plays,
                 CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
-         FROM tracks t
+         FROM listening_history lh
+         JOIN tracks t ON t.id = lh.track_id
          LEFT JOIN artists ar ON ar.id = t.artist_id
          LEFT JOIN albums al ON al.id = t.album_id
          LEFT JOIN user_likes ul ON ul.track_id = t.id AND ul.user_id = ?
-         WHERE t.play_count > 0 OR t.file_url != ''
-         ORDER BY t.play_count DESC, t.id DESC
+         WHERE lh.user_id = ?
+         GROUP BY t.id
+         ORDER BY user_plays DESC, MAX(lh.id) DESC
          LIMIT 10`,
-        [userId]
+        [userId, userId]
       ),
       all(
         `SELECT ar.id, ar.name, ar.bio, ar.spotify_id,
@@ -753,12 +869,15 @@ router.get('/stats', optionalAuth, async (req, res) => {
                   (SELECT t2.cover_url FROM tracks t2 WHERE t2.artist_id = ar.id AND t2.cover_url != '' LIMIT 1),
                   ''
                 ) AS avatar_url,
-                COALESCE(SUM(t.play_count), 0) AS total_plays
-         FROM artists ar
-         LEFT JOIN tracks t ON t.artist_id = ar.id
+                COUNT(lh.id) AS total_plays
+         FROM listening_history lh
+         JOIN tracks t ON t.id = lh.track_id
+         JOIN artists ar ON ar.id = t.artist_id
+         WHERE lh.user_id = ?
          GROUP BY ar.id
          ORDER BY total_plays DESC, ar.id ASC
-         LIMIT 8`
+         LIMIT 8`,
+        [userId]
       ),
     ]);
 

@@ -23,6 +23,7 @@ import {
   ArtistProfileSection,
   type UnifiedArtistRelease,
 } from './ArtistProfileSection';
+import { ClickableArtists } from './ClickableArtists';
 
 interface SpotifyDetailViewProps {
   route: Extract<RouteView, { type: 'spotify-artist' | 'spotify-album' }>;
@@ -301,6 +302,7 @@ export function SpotifyDetailView({
         cover_url: al.cover_url,
         release_year: al.release_year,
         album_group: 'album' as const,
+        release_label: al.release_label || ('Album' as const),
         spotify_id: al.spotify_id,
       })),
       ...singles.map((sg) => ({
@@ -309,6 +311,7 @@ export function SpotifyDetailView({
         cover_url: sg.cover_url,
         release_year: sg.release_year,
         album_group: 'single' as const,
+        release_label: sg.release_label || ('Single' as const),
         spotify_id: sg.spotify_id,
       })),
     ];
@@ -320,10 +323,14 @@ export function SpotifyDetailView({
           name={artist.name}
           avatarUrl={artist.avatar_url}
           bio={
-            artist.genres.length > 0
+            artist.bio ||
+            (artist.genres.length > 0
               ? `${artist.name} • Genres: ${artist.genres.join(', ')}. Stream full discography and top tracks on SonicStream.`
-              : `${artist.name} official discography and top tracks on SonicStream.`
+              : `${artist.name} official discography and top tracks on SonicStream.`)
           }
+          wikipediaUrl={artist.wikipedia_url}
+          releaseCount={artist.release_count}
+          debutYear={artist.debut_year}
           followers={artist.followers}
           genres={artist.genres}
           spotifyArtistId={artist.spotify_id}
@@ -378,22 +385,12 @@ export function SpotifyDetailView({
                 {album.title}
               </h1>
               <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-300 pt-1">
-                {album.artist_spotify_id ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onNavigate({
-                        type: 'spotify-artist',
-                        spotifyId: album.artist_spotify_id,
-                      })
-                    }
-                    className="font-bold text-white hover:underline cursor-pointer"
-                  >
-                    {album.artist_name}
-                  </button>
-                ) : (
-                  <span className="font-bold text-white">{album.artist_name}</span>
-                )}
+                <ClickableArtists
+                  artistText={album.artist_name}
+                  artistSpotifyId={album.artist_spotify_id}
+                  onNavigate={onNavigate}
+                  className="font-bold text-white"
+                />
                 {album.release_year && <span>• {album.release_year}</span>}
                 <span>• {tracks.length} songs</span>
               </div>
@@ -537,7 +534,11 @@ export function SpotifyDetailView({
                             Loading full track...
                           </span>
                         ) : (
-                          item.artist_name
+                          <ClickableArtists
+                            artistText={item.artist_name}
+                            artistSpotifyId={item.artist_spotify_id}
+                            onNavigate={onNavigate}
+                          />
                         )}
                       </span>
                     </div>

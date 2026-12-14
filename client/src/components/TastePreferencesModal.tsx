@@ -5,6 +5,17 @@ import type { User } from '../types/music';
 import { ONBOARDING_GENRES } from './AuthModal';
 
 const GUEST_GENRES_KEY = 'sonic_stream_guest_genres';
+const CLOSE_BEHAVIOR_KEY = 'sonic_stream_close_behavior';
+
+export type CloseBehavior = 'tray' | 'quit';
+
+export function readStoredCloseBehavior(): CloseBehavior {
+  try {
+    return localStorage.getItem(CLOSE_BEHAVIOR_KEY) === 'quit' ? 'quit' : 'tray';
+  } catch {
+    return 'tray';
+  }
+}
 
 export function readGuestGenres(): string {
   try {
@@ -28,6 +39,7 @@ export function TastePreferencesModal({
   onUpdated,
 }: TastePreferencesModalProps) {
   const [selected, setSelected] = useState<string[]>([]);
+  const [closeBehavior, setCloseBehavior] = useState<CloseBehavior>(readStoredCloseBehavior);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,6 +51,15 @@ export function TastePreferencesModal({
       .map((g) => g.trim())
       .filter(Boolean);
     setSelected(parsed.length > 0 ? parsed : ['Pop', 'K-Pop', 'R&B']);
+    setCloseBehavior(readStoredCloseBehavior());
+    const electronAPI = (
+      window as unknown as {
+        electronAPI?: { getCloseBehavior?: () => Promise<CloseBehavior> };
+      }
+    ).electronAPI;
+    electronAPI?.getCloseBehavior?.().then((val) => {
+      if (val === 'tray' || val === 'quit') setCloseBehavior(val);
+    }).catch(() => {});
     setError(null);
   }, [isOpen, user]);
 
@@ -59,6 +80,20 @@ export function TastePreferencesModal({
     setError(null);
     const csv = selected.join(',');
     try {
+      try {
+        localStorage.setItem(CLOSE_BEHAVIOR_KEY, closeBehavior);
+      } catch {
+        // Ignore storage errors.
+      }
+      const electronAPI = (
+        window as unknown as {
+          electronAPI?: {
+            setCloseBehavior?: (mode: CloseBehavior) => Promise<CloseBehavior>;
+          };
+        }
+      ).electronAPI;
+      electronAPI?.setCloseBehavior?.(closeBehavior).catch(() => {});
+
       if (user) {
         const { user: updated } = await api.updateProfile({
           display_name: user.display_name,
@@ -129,6 +164,43 @@ export function TastePreferencesModal({
               </button>
             );
           })}
+        </div>
+
+        <div className="mt-5 pt-4 border-t border-white/10">
+          <p className="text-xs font-bold uppercase tracking-wider text-neutral-300 mb-2">
+            Close button (X) behavior
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setCloseBehavior('tray')}
+              className={`p-3 rounded-xl text-left transition-all cursor-pointer ${
+                closeBehavior === 'tray'
+                  ? 'bg-[#1DB954]/15 ring-2 ring-[#1DB954] text-white'
+                  : 'bg-[#121212] text-neutral-300 hover:bg-white/10'
+              }`}
+            >
+              <p className="text-xs font-bold">Minimize to System Tray</p>
+              <p className="text-[11px] text-neutral-400 mt-0.5">
+                Keep playing in background
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCloseBehavior('quit')}
+              className={`p-3 rounded-xl text-left transition-all cursor-pointer ${
+                closeBehavior === 'quit'
+                  ? 'bg-[#1DB954]/15 ring-2 ring-[#1DB954] text-white'
+                  : 'bg-[#121212] text-neutral-300 hover:bg-white/10'
+              }`}
+            >
+              <p className="text-xs font-bold">Pause &amp; Quit application</p>
+              <p className="text-[11px] text-neutral-400 mt-0.5">
+                Stop playback and exit completely
+              </p>
+            </button>
+          </div>
         </div>
 
         {error && (

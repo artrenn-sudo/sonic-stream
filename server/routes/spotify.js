@@ -3,7 +3,14 @@ const fs = require('fs');
 const path = require('path');
 const { promisify } = require('util');
 const express = require('express');
-const { UPLOADS_ROOT, all, get, run, extractPrimaryArtist } = require('../db');
+const {
+  UPLOADS_ROOT,
+  all,
+  get,
+  run,
+  extractPrimaryArtist,
+  normalizeAlbumTitleKey,
+} = require('../db');
 const { optionalAuth } = require('../middleware/auth');
 const {
   getCredentials,
@@ -146,16 +153,35 @@ router.post('/ensure-track', optionalAuth, async (req, res) => {
       artistRow = { id: aRes.lastID, avatar_url: remoteCover };
     }
 
-    let albumRow = await get(
-      'SELECT id, cover_url FROM albums WHERE title = ? COLLATE NOCASE AND artist_id = ?',
-      [albumTitle, artistRow.id]
-    );
+    const albumSpotifyId = sanitizeSpotifyId(payload.album_spotify_id);
+    let albumRow = null;
+    if (albumSpotifyId) {
+      albumRow = await get(
+        'SELECT id, cover_url, spotify_id FROM albums WHERE spotify_id = ? LIMIT 1',
+        [albumSpotifyId]
+      );
+    }
+    if (!albumRow) {
+      const allAlbums = await all('SELECT id, title, cover_url, spotify_id FROM albums');
+      const targetKey = normalizeAlbumTitleKey(albumTitle);
+      albumRow =
+        allAlbums.find(
+          (a) =>
+            a.title.toLowerCase() === albumTitle.toLowerCase() ||
+            (targetKey && normalizeAlbumTitleKey(a.title) === targetKey)
+        ) || null;
+    }
     if (!albumRow) {
       const alRes = await run(
-        'INSERT INTO albums (title, artist_id, cover_url, release_year) VALUES (?, ?, ?, ?)',
-        [albumTitle, artistRow.id, remoteCover, new Date().getFullYear()]
+        'INSERT INTO albums (title, artist_id, cover_url, release_year, spotify_id) VALUES (?, ?, ?, ?, ?)',
+        [albumTitle, artistRow.id, remoteCover, new Date().getFullYear(), albumSpotifyId]
       );
       albumRow = { id: alRes.lastID, cover_url: remoteCover };
+    } else if (albumSpotifyId && !albumRow.spotify_id) {
+      await run('UPDATE albums SET spotify_id = ? WHERE id = ?', [
+        albumSpotifyId,
+        albumRow.id,
+      ]);
     }
 
     const ins = await run(
@@ -411,24 +437,45 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
   }
 
   const requestedAlbumId = Number(payload.album_id) || 0;
+  const albumSpotifyId = sanitizeSpotifyId(payload.album_spotify_id);
   let albumRow = null;
   if (requestedAlbumId > 0) {
-    albumRow = await get('SELECT id, cover_url FROM albums WHERE id = ?', [requestedAlbumId]);
+    albumRow = await get('SELECT id, cover_url, spotify_id FROM albums WHERE id = ?', [
+      requestedAlbumId,
+    ]);
+  }
+  if (!albumRow && albumSpotifyId) {
+    albumRow = await get(
+      'SELECT id, cover_url, spotify_id FROM albums WHERE spotify_id = ? LIMIT 1',
+      [albumSpotifyId]
+    );
   }
   if (!albumRow) {
-    albumRow = await get(
-      'SELECT id, cover_url FROM albums WHERE title = ? COLLATE NOCASE AND artist_id = ?',
-      [albumTitle, artistRow.id]
-    );
+    const allAlbums = await all('SELECT id, title, cover_url, spotify_id FROM albums');
+    const targetKey = normalizeAlbumTitleKey(albumTitle);
+    albumRow =
+      allAlbums.find(
+        (a) =>
+          a.title.toLowerCase() === albumTitle.toLowerCase() ||
+          (targetKey && normalizeAlbumTitleKey(a.title) === targetKey)
+      ) || null;
   }
   if (!albumRow) {
     const res = await run(
-      'INSERT INTO albums (title, artist_id, cover_url, release_year) VALUES (?, ?, ?, ?)',
-      [albumTitle, artistRow.id, coverUrl, new Date().getFullYear()]
+      'INSERT INTO albums (title, artist_id, cover_url, release_year, spotify_id) VALUES (?, ?, ?, ?, ?)',
+      [albumTitle, artistRow.id, coverUrl, new Date().getFullYear(), albumSpotifyId]
     );
     albumRow = { id: res.lastID, cover_url: coverUrl };
-  } else if (coverUrl && !albumRow.cover_url) {
-    await run('UPDATE albums SET cover_url = ? WHERE id = ?', [coverUrl, albumRow.id]);
+  } else {
+    const nextCover = albumRow.cover_url || coverUrl || '';
+    const nextSpId = albumRow.spotify_id || albumSpotifyId || '';
+    if (nextCover !== albumRow.cover_url || nextSpId !== albumRow.spotify_id) {
+      await run('UPDATE albums SET cover_url = ?, spotify_id = ? WHERE id = ?', [
+        nextCover,
+        nextSpId,
+        albumRow.id,
+      ]);
+    }
   }
 
   let trackId = existing?.id;

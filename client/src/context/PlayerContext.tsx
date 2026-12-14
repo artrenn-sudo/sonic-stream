@@ -10,6 +10,7 @@ import {
 import { api, resolveMediaUrl } from '../api/client';
 import type {
   JamSession,
+  MixCurveShape,
   MixEqMode,
   MixTransitionConfig,
   MixTransitionPreset,
@@ -26,8 +27,10 @@ const PRIVATE_SESSION_KEY = 'sonic_stream_private_session';
 
 export const DEFAULT_TRANSITION_CONFIG: MixTransitionConfig = {
   preset: 'Auto',
-  durationSec: 6,
+  durationSec: 5,
   volumeCurve: 'Smooth crossfade',
+  outgoingCurve: 'Smooth',
+  incomingCurve: 'Fast rise',
   eqMode: 'None',
   isCustom: false,
 };
@@ -38,30 +41,64 @@ export function buildTransitionPairKey(fromTrack: Track, toTrack: Track): string
   return `${fromId}->${toId}`;
 }
 
+function evalSingleCurve(
+  p: number,
+  shape: MixCurveShape,
+  isIncoming: boolean
+): number {
+  const t = Math.max(0, Math.min(1, p));
+  if (isIncoming) {
+    if (shape === 'Linear') return t;
+    if (shape === 'Fast rise') {
+      // Ramps slowly early, then accelerates in the second half to hit 1.0 cleanly
+      return t < 0.45 ? t * 0.65 : Math.min(1, 0.2925 + Math.pow((t - 0.45) / 0.55, 0.72) * 0.7075);
+    }
+    if (shape === 'Fast drop') return Math.pow(t, 2.1);
+    if (shape === 'Hold') return t < 0.7 ? t * 0.35 : Math.min(1, 0.245 + ((t - 0.7) / 0.3) * 0.755);
+    // Smooth S-curve / Blend incoming
+    return Math.sin(t * Math.PI * 0.5);
+  }
+  // Outgoing curve (1.0 -> 0.0)
+  if (shape === 'Linear') return 1 - t;
+  if (shape === 'Fast drop') return Math.pow(1 - t, 1.85);
+  if (shape === 'Fast rise') return Math.cos(t * Math.PI * 0.5) * (1 - t * 0.15);
+  if (shape === 'Hold') return t < 0.65 ? 1 - t * 0.25 : Math.max(0, (1 - t) / 0.35 * 0.8375);
+  // Smooth outgoing: stays slightly louder through mid-crossover then dips cleanly to 0
+  return Math.max(0, Math.min(1, Math.cos(t * Math.PI * 0.5) * 0.92 + (1 - t) * 0.08));
+}
+
 export function computeCrossfadeGains(
   progress: number,
   preset: MixTransitionPreset,
-  volumeCurve: MixVolumeCurve
+  volumeCurve: MixVolumeCurve,
+  outgoingCurve?: MixCurveShape,
+  incomingCurve?: MixCurveShape
 ): [number, number] {
   const p = Math.max(0, Math.min(1, progress));
   if (volumeCurve === 'Hard cut') {
-    return p < 0.85 ? [1, 0] : [Math.max(0, (1 - p) / 0.15), Math.min(1, (p - 0.85) / 0.15)];
+    return p < 0.85
+      ? [1, 0]
+      : [
+          Math.max(0, (1 - p) / 0.15),
+          Math.min(1, (p - 0.85) / 0.15),
+        ];
   }
   if (volumeCurve === 'Overlap') {
     const outG = p <= 0.45 ? 1 : Math.max(0, 1 - (p - 0.45) / 0.55);
     const inG = p >= 0.55 ? 1 : Math.min(1, p / 0.55);
     return [outG, inG];
   }
-  if (preset === 'Fade') {
-    return [1 - p, p * p];
-  }
-  if (preset === 'Rise') {
-    return [Math.pow(1 - p, 1.5), Math.sqrt(p)];
-  }
-  if (preset === 'Blend') {
-    return [Math.cos(p * Math.PI * 0.5), Math.sin(p * Math.PI * 0.5)];
-  }
-  return [Math.cos(p * Math.PI * 0.5), Math.sin(p * Math.PI * 0.5)];
+
+  const resolvedOut: MixCurveShape =
+    outgoingCurve ||
+    (preset === 'Fade' ? 'Linear' : preset === 'Rise' ? 'Fast drop' : 'Smooth');
+  const resolvedIn: MixCurveShape =
+    incomingCurve ||
+    (preset === 'Fade' ? 'Linear' : preset === 'Rise' ? 'Fast rise' : 'Fast rise');
+
+  const outG = Math.max(0, Math.min(1, evalSingleCurve(p, resolvedOut, false)));
+  const inG = Math.max(0, Math.min(1, evalSingleCurve(p, resolvedIn, true)));
+  return [outG, inG];
 }
 
 function readStoredTransitions(): Record<string, MixTransitionConfig> {
@@ -172,6 +209,7 @@ interface PlayerContextValue {
   joinJamSession: (code: string, guestName?: string) => Promise<JamSession>;
   leaveJamSession: () => void;
   setJamPanelOpen: (open: boolean) => void;
+  refreshStats: () => void;
   updateTrackLiked: (trackId: number, liked: boolean) => void;
   updateTrackLyrics: (trackId: number, lyrics: string) => void;
   syncCachedTrack: (resolvedTrack: Track, spotifyId?: string) => void;
@@ -315,13 +353,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     transitionsMap,
   };
 
-  useEffect(() => {
+  const refreshStats = useCallback(() => {
     if (window.location.hash === '#/mini') return;
     api
       .getStats()
       .then((res) => setRecentlyPlayed(res.recentlyPlayed || []))
-      .catch(() => {});
+      .catch(() => setRecentlyPlayed([]));
   }, []);
+
+  useEffect(() => {
+    refreshStats();
+  }, [refreshStats]);
 
   const getActiveAudio = useCallback((): HTMLAudioElement | null => {
     return decksRef.current[activeDeckIdxRef.current];
@@ -762,11 +804,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               buildTransitionPairKey(currentActive, next)
             ] || {
               ...DEFAULT_TRANSITION_CONFIG,
-              durationSec: stateRef.current.crossfadeSec || 6,
+              durationSec: stateRef.current.crossfadeSec || 5,
             }
           : {
               ...DEFAULT_TRANSITION_CONFIG,
-              durationSec: stateRef.current.crossfadeSec || 6,
+              durationSec: stateRef.current.crossfadeSec || 5,
             };
 
       const outIdx = activeDeckIdxRef.current;
@@ -811,7 +853,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           cancelCrossfade();
         });
 
-      const targetSec = Math.max(2, Math.min(12, pairConfig.durationSec || 6));
+      const targetSec = Math.max(2, Math.min(12, pairConfig.durationSec || 5));
       const fadeDurationMs = Math.max(1200, Math.min(targetSec, remainingSec) * 1000);
       const startTs = performance.now();
       const useBassSwap: MixEqMode = pairConfig.eqMode;
@@ -825,7 +867,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         const [outGain, inGain] = computeCrossfadeGains(
           progress,
           pairConfig.preset,
-          pairConfig.volumeCurve
+          pairConfig.volumeCurve,
+          pairConfig.outgoingCurve,
+          pairConfig.incomingCurve
         );
 
         deckFadeFactorsRef.current[outIdx] = outGain;
@@ -1238,7 +1282,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         cancelCrossfade();
       }
       setIsMixingEnabled(enabled);
-      setCrossfadeSec(enabled ? 6 : 0);
+      setCrossfadeSec(enabled ? 5 : 0);
     },
     [cancelCrossfade]
   );
@@ -1686,7 +1730,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       return (
         transitionsMap[key] || {
           ...DEFAULT_TRANSITION_CONFIG,
-          durationSec: crossfadeSec || 6,
+          durationSec: crossfadeSec || 5,
         }
       );
     },
@@ -1850,6 +1894,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         joinJamSession,
         leaveJamSession,
         setJamPanelOpen,
+        refreshStats,
         updateTrackLiked,
         updateTrackLyrics,
         syncCachedTrack,

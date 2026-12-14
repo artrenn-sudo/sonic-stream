@@ -20,6 +20,7 @@ import type {
   SpotifyTrackItem,
   Track,
 } from '../types/music';
+import { ClickableArtists } from './ClickableArtists';
 import { PlaylistCover } from './PlaylistCover';
 
 interface HomeViewProps {
@@ -410,9 +411,17 @@ export function HomeView({
                         <p className="text-sm font-bold text-white truncate">
                           {hit.title}
                         </p>
-                        <p className="text-xs text-[#a7a7a7] truncate mt-1">
-                          {isHitLoading ? 'Loading full track...' : hit.artist_name}
-                        </p>
+                        <div className="text-xs text-[#a7a7a7] truncate mt-1">
+                          {isHitLoading ? (
+                            'Loading full track...'
+                          ) : (
+                            <ClickableArtists
+                              artistText={hit.artist_name}
+                              artistSpotifyId={hit.artist_spotify_id}
+                              onNavigate={onNavigate}
+                            />
+                          )}
+                        </div>
                       </button>
                     );
                   })}
@@ -460,10 +469,14 @@ export function HomeView({
                       <p className="text-sm font-bold text-white truncate">
                         {mix.title}
                       </p>
-                      <p className="text-xs text-[#a7a7a7] truncate mt-1">
+                      <div className="text-xs text-[#a7a7a7] truncate mt-1">
                         {mix.release_year ? `${mix.release_year} • ` : ''}
-                        {mix.artist_name}
-                      </p>
+                        <ClickableArtists
+                          artistText={mix.artist_name}
+                          artistSpotifyId={mix.artist_spotify_id}
+                          onNavigate={onNavigate}
+                        />
+                      </div>
                     </button>
                   ))}
                 </div>
@@ -642,10 +655,14 @@ export function HomeView({
                         <p className="text-sm font-bold text-white truncate">
                           {album.title}
                         </p>
-                        <p className="text-xs text-[#a7a7a7] truncate mt-1">
+                        <div className="text-xs text-[#a7a7a7] truncate mt-1">
                           {album.release_year ? `${album.release_year} • ` : ''}
-                          {album.artist_name || 'Album'}
-                        </p>
+                          <ClickableArtists
+                            artistText={album.artist_name || 'Album'}
+                            artistId={album.artist_id}
+                            onNavigate={onNavigate}
+                          />
+                        </div>
                       </button>
                     );
                   })}

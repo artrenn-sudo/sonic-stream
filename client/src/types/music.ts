@@ -28,8 +28,11 @@ export interface Artist {
   avatar_url: string;
   bio: string;
   spotify_id?: string;
+  wikipedia_url?: string;
   followers?: number;
   genres?: string[];
+  release_count?: number;
+  debut_year?: number | null;
   total_plays?: number;
 }
 
@@ -42,6 +45,7 @@ export interface Album {
   artist_name?: string;
   spotify_id?: string;
   album_group?: string;
+  release_label?: 'Album' | 'EP' | 'Single';
 }
 
 export interface Track {
@@ -92,6 +96,10 @@ export interface SpotifyArtistItem {
   avatar_url: string;
   followers: number;
   genres: string[];
+  bio?: string;
+  wikipedia_url?: string;
+  release_count?: number;
+  debut_year?: number | null;
 }
 
 export interface SpotifyAlbumItem {
@@ -103,6 +111,7 @@ export interface SpotifyAlbumItem {
   release_year: number | null;
   album_group?: string;
   total_tracks?: number;
+  release_label?: 'Album' | 'EP' | 'Single';
 }
 
 export interface SpotifyTrackItem {
@@ -173,12 +182,15 @@ export interface AlbumDetailResponse {
 
 export type MixTransitionPreset = 'Auto' | 'Fade' | 'Rise' | 'Blend';
 export type MixVolumeCurve = 'Smooth crossfade' | 'Overlap' | 'Hard cut';
+export type MixCurveShape = 'Smooth' | 'Linear' | 'Fast drop' | 'Fast rise' | 'Hold';
 export type MixEqMode = 'None' | 'Center bass swap';
 
 export interface MixTransitionConfig {
   preset: MixTransitionPreset;
   durationSec: number;
   volumeCurve: MixVolumeCurve;
+  outgoingCurve?: MixCurveShape;
+  incomingCurve?: MixCurveShape;
   eqMode: MixEqMode;
   isCustom: boolean;
 }

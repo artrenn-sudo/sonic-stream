@@ -1,4 +1,5 @@
 const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, screen } = require('electron');
+const fs = require('fs');
 const path = require('path');
 
 const isDev = process.argv.includes('--dev') || process.env.ELECTRON_DEV === '1';
@@ -9,6 +10,35 @@ let miniWindow = null;
 let tray = null;
 let httpServer = null;
 let isQuitting = false;
+let closeBehavior = 'tray';
+
+function getWindowPrefsPath() {
+  return path.join(app.getPath('userData'), 'window-prefs.json');
+}
+
+function loadWindowPrefs() {
+  try {
+    const p = getWindowPrefsPath();
+    if (fs.existsSync(p)) {
+      const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+      if (parsed && (parsed.closeBehavior === 'tray' || parsed.closeBehavior === 'quit')) {
+        closeBehavior = parsed.closeBehavior;
+      }
+    }
+  } catch {
+    closeBehavior = 'tray';
+  }
+}
+
+function saveWindowPrefs() {
+  try {
+    const p = getWindowPrefsPath();
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, JSON.stringify({ closeBehavior }, null, 2));
+  } catch {
+    // Ignore prefs write errors cleanly.
+  }
+}
 
 async function startInProcessBackend() {
   if (app.isPackaged) {
@@ -53,6 +83,18 @@ function createWindow() {
 
   mainWindow.on('close', (event) => {
     if (!isQuitting) {
+      if (closeBehavior === 'quit') {
+        isQuitting = true;
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('app:pause-before-quit');
+        }
+        if (miniWindow && !miniWindow.isDestroyed()) {
+          miniWindow.close();
+          miniWindow = null;
+        }
+        app.quit();
+        return;
+      }
       event.preventDefault();
       mainWindow.hide();
     }
@@ -160,6 +202,7 @@ function createTray() {
 }
 
 app.whenReady().then(async () => {
+  loadWindowPrefs();
   try {
     await startInProcessBackend();
   } catch (err) {
@@ -196,6 +239,16 @@ app.whenReady().then(async () => {
       mainWindow.focus();
     }
     return true;
+  });
+
+  ipcMain.handle('window:get-close-behavior', () => {
+    return closeBehavior;
+  });
+
+  ipcMain.handle('window:set-close-behavior', (_event, mode) => {
+    closeBehavior = mode === 'quit' ? 'quit' : 'tray';
+    saveWindowPrefs();
+    return closeBehavior;
   });
 
   ipcMain.on('mini-sync-state', (_event, state) => {

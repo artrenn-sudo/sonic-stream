@@ -2,9 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Mic2 } from 'lucide-react';
 import { api } from '../api/client';
 import { usePlayer } from '../context/PlayerContext';
+import type { RouteView } from '../types/music';
 import { parseLyrics } from '../utils/lrcParser';
+import { ClickableArtists } from './ClickableArtists';
 
-export function LyricsView() {
+interface LyricsViewProps {
+  onNavigate: (view: RouteView) => void;
+}
+
+export function LyricsView({ onNavigate }: LyricsViewProps) {
   const { currentTrack, currentTime, ambientColor, seek, updateTrackLyrics } = usePlayer();
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
   const [fetchingLyrics, setFetchingLyrics] = useState(false);
@@ -91,9 +97,12 @@ export function LyricsView() {
           <h1 className="text-2xl sm:text-4xl font-black text-white mt-1 truncate">
             {currentTrack.title}
           </h1>
-          <p className="text-sm text-neutral-300 mt-1">
-            {currentTrack.artist_name || 'Artist'}
-          </p>
+          <ClickableArtists
+            artistText={currentTrack.artist_name || 'Artist'}
+            artistId={currentTrack.artist_id}
+            onNavigate={onNavigate}
+            className="text-sm text-neutral-300 mt-1 block"
+          />
         </div>
 
         {fetchingLyrics ? (

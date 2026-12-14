@@ -25,7 +25,8 @@ import {
 } from 'lucide-react';
 import { resolveMediaUrl } from '../api/client';
 import { usePlayer } from '../context/PlayerContext';
-import type { Track } from '../types/music';
+import type { RouteView, Track } from '../types/music';
+import { ClickableArtists } from './ClickableArtists';
 import { DevicePopover } from './DevicePopover';
 import { EqSpeedPopover } from './EqSpeedPopover';
 
@@ -34,6 +35,7 @@ interface PlayerBarProps {
   onToggleRightSidebar: () => void;
   onOpenLyrics: () => void;
   onToggleLike: (track: Track) => void;
+  onNavigate: (view: RouteView) => void;
 }
 
 function formatTime(seconds: number): string {
@@ -48,6 +50,7 @@ export function PlayerBar({
   onToggleRightSidebar,
   onOpenLyrics,
   onToggleLike,
+  onNavigate,
 }: PlayerBarProps) {
   const {
     currentTrack,
@@ -153,29 +156,39 @@ export function PlayerBar({
               type="button"
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => setExpandedOpen(true)}
-              className="flex items-center gap-3 min-w-0 text-left group cursor-pointer"
+              className="w-14 h-14 shrink-0 rounded-md overflow-hidden bg-gradient-to-br from-emerald-600/80 to-slate-900 flex items-center justify-center cursor-pointer"
               title="Open Expanded Player"
             >
-              <div className="w-14 h-14 shrink-0 rounded-md overflow-hidden bg-gradient-to-br from-emerald-600/80 to-slate-900 flex items-center justify-center">
-                {coverUrl ? (
-                  <img
-                    src={resolveMediaUrl(coverUrl)}
-                    alt={currentTrack.title}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <Disc3 className="w-6 h-6 text-white/90" />
-                )}
-              </div>
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-white truncate group-hover:underline">
+              {coverUrl ? (
+                <img
+                  src={resolveMediaUrl(coverUrl)}
+                  alt={currentTrack.title}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <Disc3 className="w-6 h-6 text-white/90" />
+              )}
+            </button>
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="min-w-0"
+            >
+              <button
+                type="button"
+                onClick={() => setExpandedOpen(true)}
+                className="block max-w-full text-left cursor-pointer"
+              >
+                <p className="text-sm font-medium text-white truncate hover:underline">
                   {currentTrack.title}
                 </p>
-                <p className="text-xs text-neutral-400 truncate">
-                  {currentTrack.artist_name || 'Artist'}
-                </p>
-              </div>
-            </button>
+              </button>
+              <ClickableArtists
+                artistText={currentTrack.artist_name || 'Artist'}
+                artistId={currentTrack.artist_id}
+                onNavigate={onNavigate}
+                className="text-xs text-neutral-400 truncate block"
+              />
+            </div>
 
             <button
               type="button"

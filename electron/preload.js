@@ -12,6 +12,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   toggleMiniPlayer: () => ipcRenderer.invoke('window:toggle-mini-player'),
   closeMiniPlayer: () => ipcRenderer.invoke('window:close-mini-player'),
   focusMainWindow: () => ipcRenderer.invoke('window:focus-main'),
+  getCloseBehavior: () => ipcRenderer.invoke('window:get-close-behavior'),
+  setCloseBehavior: (mode) => ipcRenderer.invoke('window:set-close-behavior', mode),
+  onPauseBeforeQuit: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('app:pause-before-quit', handler);
+    return () => ipcRenderer.removeListener('app:pause-before-quit', handler);
+  },
   sendMiniState: (state) => ipcRenderer.send('mini-sync-state', state),
   onMiniState: (callback) => {
     const handler = (_event, state) => callback(state);

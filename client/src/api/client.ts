@@ -146,6 +146,13 @@ export const api = {
 
   getArtist: (id: number) => request<ArtistDetailResponse>(`/api/artists/${id}`),
 
+  resolveArtist: (name: string) =>
+    request<{ type: 'artist' | 'spotify-artist'; id?: number; spotifyId?: string }>(
+      `/api/artists/resolve?name=${encodeURIComponent(name)}`
+    ),
+
+  getPlaylists: () => request<{ playlists: Playlist[] }>('/api/playlists'),
+
   getAlbum: (id: number) => request<AlbumDetailResponse>(`/api/albums/${id}`),
 
   getLikes: () => request<{ tracks: Track[] }>('/api/likes'),

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw, SlidersVertical, Sparkles, X } from 'lucide-react';
 import {
   computeCrossfadeGains,
@@ -6,6 +6,7 @@ import {
   usePlayer,
 } from '../context/PlayerContext';
 import type {
+  MixCurveShape,
   MixEqMode,
   MixTransitionConfig,
   MixTransitionPreset,
@@ -18,6 +19,13 @@ interface TransitionEditorPanelProps {
 
 const PRESETS: MixTransitionPreset[] = ['Auto', 'Fade', 'Rise', 'Blend'];
 const VOLUME_CURVES: MixVolumeCurve[] = ['Smooth crossfade', 'Overlap', 'Hard cut'];
+const CURVE_SHAPES: MixCurveShape[] = [
+  'Smooth',
+  'Linear',
+  'Fast drop',
+  'Fast rise',
+  'Hold',
+];
 const EQ_MODES: MixEqMode[] = ['None', 'Center bass swap'];
 
 export function TransitionEditorPanel({ onSaved }: TransitionEditorPanelProps) {
@@ -30,9 +38,15 @@ export function TransitionEditorPanel({ onSaved }: TransitionEditorPanelProps) {
   } = usePlayer();
 
   const [preset, setPreset] = useState<MixTransitionPreset>('Auto');
-  const [durationSec, setDurationSec] = useState<number>(6);
+  const [durationSec, setDurationSec] = useState<number>(5);
   const [volumeCurve, setVolumeCurve] = useState<MixVolumeCurve>('Smooth crossfade');
+  const [outgoingCurve, setOutgoingCurve] = useState<MixCurveShape>('Smooth');
+  const [incomingCurve, setIncomingCurve] = useState<MixCurveShape>('Fast rise');
   const [eqMode, setEqMode] = useState<MixEqMode>('None');
+  const [draggingHandle, setDraggingHandle] = useState<'duration' | 'balance' | null>(
+    null
+  );
+  const svgRef = useRef<SVGSVGElement | null>(null);
 
   useEffect(() => {
     if (!editingTransition) return;
@@ -41,35 +55,84 @@ export function TransitionEditorPanel({ onSaved }: TransitionEditorPanelProps) {
       editingTransition.toTrack
     );
     setPreset(existing.preset);
-    setDurationSec(existing.durationSec || 6);
+    setDurationSec(existing.durationSec || 5);
     setVolumeCurve(existing.volumeCurve);
+    setOutgoingCurve(existing.outgoingCurve || 'Smooth');
+    setIncomingCurve(existing.incomingCurve || 'Fast rise');
     setEqMode(existing.eqMode);
   }, [editingTransition, getTransitionForPair]);
 
   const handleSelectPreset = (nextPreset: MixTransitionPreset) => {
     setPreset(nextPreset);
     if (nextPreset === 'Auto') {
-      setDurationSec(6);
+      // Auto uses Blend curve at 5s duration
+      setDurationSec(5);
       setVolumeCurve('Smooth crossfade');
+      setOutgoingCurve('Smooth');
+      setIncomingCurve('Fast rise');
       setEqMode('None');
     } else if (nextPreset === 'Fade') {
       setDurationSec(8);
       setVolumeCurve('Smooth crossfade');
+      setOutgoingCurve('Linear');
+      setIncomingCurve('Linear');
       setEqMode('None');
     } else if (nextPreset === 'Rise') {
       setDurationSec(5);
-      setVolumeCurve('Overlap');
+      setVolumeCurve('Smooth crossfade');
+      setOutgoingCurve('Fast drop');
+      setIncomingCurve('Fast rise');
       setEqMode('Center bass swap');
     } else if (nextPreset === 'Blend') {
-      setDurationSec(10);
-      setVolumeCurve('Overlap');
+      setDurationSec(6);
+      setVolumeCurve('Smooth crossfade');
+      setOutgoingCurve('Smooth');
+      setIncomingCurve('Smooth');
       setEqMode('Center bass swap');
     }
   };
 
+  // Interactive SVG handle drag synced to Duration & Outgoing/Incoming curve shape
+  useEffect(() => {
+    if (!draggingHandle) return;
+    const onMove = (e: PointerEvent) => {
+      const svg = svgRef.current;
+      if (!svg) return;
+      const rect = svg.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+
+      if (draggingHandle === 'duration') {
+        const mappedSec = Math.round(2 + normX * 10);
+        setDurationSec(Math.max(2, Math.min(12, mappedSec)));
+      } else {
+        // Vertical drag adjusts curve steepness
+        if (normY < 0.35) {
+          setIncomingCurve('Fast rise');
+          setOutgoingCurve('Hold');
+        } else if (normY > 0.65) {
+          setOutgoingCurve('Fast drop');
+          setIncomingCurve('Fast drop');
+        } else {
+          setOutgoingCurve('Smooth');
+          setIncomingCurve('Fast rise');
+        }
+      }
+    };
+    const onUp = () => setDraggingHandle(null);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [draggingHandle]);
+
   const svgPaths = useMemo(() => {
     const width = 240;
-    const height = 76;
+    const height = 84;
     const padY = 8;
     const usableH = height - padY * 2;
     const steps = 32;
@@ -79,7 +142,13 @@ export function TransitionEditorPanel({ onSaved }: TransitionEditorPanelProps) {
 
     for (let i = 0; i <= steps; i++) {
       const p = i / steps;
-      const [outG, inG] = computeCrossfadeGains(p, preset, volumeCurve);
+      const [outG, inG] = computeCrossfadeGains(
+        p,
+        preset,
+        volumeCurve,
+        outgoingCurve,
+        incomingCurve
+      );
       const x = (p * width).toFixed(1);
       const yOut = (padY + (1 - outG) * usableH).toFixed(1);
       const yIn = (padY + (1 - inG) * usableH).toFixed(1);
@@ -87,11 +156,22 @@ export function TransitionEditorPanel({ onSaved }: TransitionEditorPanelProps) {
       inPts.push(`${i === 0 ? 'M' : 'L'} ${x} ${yIn}`);
     }
 
+    const [midOut, midIn] = computeCrossfadeGains(
+      0.5,
+      preset,
+      volumeCurve,
+      outgoingCurve,
+      incomingCurve
+    );
+
     return {
       outPath: outPts.join(' '),
       inPath: inPts.join(' '),
+      durationHandleX: ((durationSec - 2) / 10) * width,
+      midOutY: padY + (1 - midOut) * usableH,
+      midInY: padY + (1 - midIn) * usableH,
     };
-  }, [preset, volumeCurve]);
+  }, [preset, volumeCurve, outgoingCurve, incomingCurve, durationSec]);
 
   if (!editingTransition) return null;
 
@@ -102,6 +182,8 @@ export function TransitionEditorPanel({ onSaved }: TransitionEditorPanelProps) {
       preset,
       durationSec,
       volumeCurve,
+      outgoingCurve,
+      incomingCurve,
       eqMode,
       isCustom: true,
     };
@@ -115,8 +197,10 @@ export function TransitionEditorPanel({ onSaved }: TransitionEditorPanelProps) {
     setPreset(DEFAULT_TRANSITION_CONFIG.preset);
     setDurationSec(DEFAULT_TRANSITION_CONFIG.durationSec);
     setVolumeCurve(DEFAULT_TRANSITION_CONFIG.volumeCurve);
+    setOutgoingCurve(DEFAULT_TRANSITION_CONFIG.outgoingCurve || 'Smooth');
+    setIncomingCurve(DEFAULT_TRANSITION_CONFIG.incomingCurve || 'Fast rise');
     setEqMode(DEFAULT_TRANSITION_CONFIG.eqMode);
-    onSaved('Reset transition to Auto');
+    onSaved('Reset transition to Auto (Blend 5s)');
     setEditingTransition(null);
   };
 
@@ -156,29 +240,30 @@ export function TransitionEditorPanel({ onSaved }: TransitionEditorPanelProps) {
           </div>
         </div>
 
-        {/* Visual Crossfade Curve Preview */}
+        {/* Interactive SVG Crossfade Curve Preview with Draggable Handles */}
         <div className="rounded-lg bg-[#181818] p-3">
           <div className="flex items-center justify-between text-[11px] text-neutral-400 mb-2">
-            <span>Crossfade curve</span>
+            <span>Drag handles to tune curve</span>
             <span className="font-mono text-[#1DB954] font-bold">{durationSec}s</span>
           </div>
           <svg
-            viewBox="0 0 240 76"
-            className="w-full h-20 overflow-visible"
-            aria-label="Crossfade envelope preview"
+            ref={svgRef}
+            viewBox="0 0 240 84"
+            className="w-full h-22 overflow-visible touch-none"
+            aria-label="Interactive crossfade envelope preview"
           >
             <line
               x1="120"
               y1="4"
               x2="120"
-              y2="72"
-              stroke="rgba(255,255,255,0.1)"
+              y2="80"
+              stroke="rgba(255,255,255,0.12)"
               strokeDasharray="3 3"
             />
             <path
               d={svgPaths.outPath}
               fill="none"
-              stroke="rgba(255,255,255,0.45)"
+              stroke="rgba(255,255,255,0.5)"
               strokeWidth="2.5"
               strokeLinecap="round"
             />
@@ -189,10 +274,40 @@ export function TransitionEditorPanel({ onSaved }: TransitionEditorPanelProps) {
               strokeWidth="2.5"
               strokeLinecap="round"
             />
+
+            {/* Draggable Curve Balance Handle */}
+            <circle
+              cx="120"
+              cy={svgPaths.midInY}
+              r="5.5"
+              fill="#1DB954"
+              stroke="#000"
+              strokeWidth="1.5"
+              className="cursor-ns-resize"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                setDraggingHandle('balance');
+              }}
+            />
+
+            {/* Draggable Duration Handle */}
+            <circle
+              cx={svgPaths.durationHandleX}
+              cy="42"
+              r="5.5"
+              fill="#ffffff"
+              stroke="#000"
+              strokeWidth="1.5"
+              className="cursor-ew-resize"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                setDraggingHandle('duration');
+              }}
+            />
           </svg>
           <div className="flex items-center justify-between text-[10px] text-neutral-500 mt-1 font-mono">
             <span>-{durationSec}s</span>
-            <span>Mix point</span>
+            <span>Crossover</span>
             <span>0s</span>
           </div>
         </div>
@@ -217,7 +332,7 @@ export function TransitionEditorPanel({ onSaved }: TransitionEditorPanelProps) {
                   }`}
                 >
                   {item === 'Auto' && <Sparkles className="w-3 h-3" />}
-                  <span>{item}</span>
+                  <span>{item === 'Auto' ? 'Auto (5s)' : item}</span>
                 </button>
               );
             })}
@@ -241,8 +356,45 @@ export function TransitionEditorPanel({ onSaved }: TransitionEditorPanelProps) {
           />
           <div className="flex justify-between text-[10px] font-mono text-neutral-500 mt-1">
             <span>2s</span>
-            <span>7s</span>
+            <span>5s</span>
             <span>12s</span>
+          </div>
+        </div>
+
+        {/* Outgoing & Incoming Curve Controls */}
+        <div className="grid grid-cols-2 gap-2.5">
+          <div>
+            <label className="block text-[11px] font-bold text-neutral-300 mb-1.5">
+              Outgoing curve
+            </label>
+            <select
+              value={outgoingCurve}
+              onChange={(e) => setOutgoingCurve(e.target.value as MixCurveShape)}
+              className="w-full h-8 px-2 rounded-md bg-[#181818] text-xs text-white outline-none cursor-pointer"
+            >
+              {CURVE_SHAPES.map((shape) => (
+                <option key={`out-${shape}`} value={shape}>
+                  {shape}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold text-neutral-300 mb-1.5">
+              Incoming curve
+            </label>
+            <select
+              value={incomingCurve}
+              onChange={(e) => setIncomingCurve(e.target.value as MixCurveShape)}
+              className="w-full h-8 px-2 rounded-md bg-[#181818] text-xs text-white outline-none cursor-pointer"
+            >
+              {CURVE_SHAPES.map((shape) => (
+                <option key={`in-${shape}`} value={shape}>
+                  {shape}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 

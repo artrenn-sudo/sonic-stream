@@ -20,6 +20,7 @@ import { usePlayer } from '../context/PlayerContext';
 import type { Artist, Playlist, RouteView, Track, User } from '../types/music';
 import { getFollowedArtistsCount } from '../utils/followStore';
 import { ONBOARDING_GENRES } from './AuthModal';
+import { ClickableArtists } from './ClickableArtists';
 import { PlaylistCover } from './PlaylistCover';
 
 interface ProfileViewProps {
@@ -392,14 +393,14 @@ export function ProfileView({
                       )}
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onPlayTrack(track, topTracks, 'Top tracks this month')
-                      }
-                      className="min-w-0 flex items-center gap-3 text-left cursor-pointer"
-                    >
-                      <div className="w-10 h-10 rounded overflow-hidden bg-[#282828] shrink-0 flex items-center justify-center">
+                    <div className="min-w-0 flex items-center gap-3 text-left">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onPlayTrack(track, topTracks, 'Top tracks this month')
+                        }
+                        className="w-10 h-10 rounded overflow-hidden bg-[#282828] shrink-0 flex items-center justify-center cursor-pointer"
+                      >
                         {track.cover_url ? (
                           <img
                             src={resolveMediaUrl(track.cover_url)}
@@ -409,21 +410,32 @@ export function ProfileView({
                         ) : (
                           <Disc3 className="w-4 h-4 text-neutral-500" />
                         )}
-                      </div>
+                      </button>
                       <div className="min-w-0 flex-1">
-                        <p
-                          className="text-sm font-medium truncate"
-                          style={{
-                            color: isActive ? 'var(--accent-color)' : '#ffffff',
-                          }}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onPlayTrack(track, topTracks, 'Top tracks this month')
+                          }
+                          className="block max-w-full text-left cursor-pointer"
                         >
-                          {track.title}
-                        </p>
-                        <p className="text-xs text-neutral-400 truncate">
-                          {track.artist_name || 'Artist'}
-                        </p>
+                          <p
+                            className="text-sm font-medium truncate"
+                            style={{
+                              color: isActive ? 'var(--accent-color)' : '#ffffff',
+                            }}
+                          >
+                            {track.title}
+                          </p>
+                        </button>
+                        <ClickableArtists
+                          artistText={track.artist_name || 'Artist'}
+                          artistId={track.artist_id}
+                          onNavigate={onNavigate}
+                          className="text-xs text-neutral-400 truncate block"
+                        />
                       </div>
-                    </button>
+                    </div>
 
                     <span className="hidden sm:block text-xs text-neutral-400 truncate">
                       {track.album_title || 'Single'}

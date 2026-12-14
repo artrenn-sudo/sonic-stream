@@ -144,6 +144,53 @@ async function cleanupMergedFeaturingArtists() {
   }
 }
 
+function normalizeAlbumTitleKey(title) {
+  return String(title || '')
+    .toLowerCase()
+    .replace(/\s*\((deluxe|remastered|special|expanded|original soundtrack)[^)]*\)/gi, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+async function deduplicateAlbums() {
+  const rows = await all(
+    'SELECT id, title, artist_id, cover_url, release_year, spotify_id FROM albums ORDER BY id ASC'
+  );
+  const byTitleKey = new Map();
+  for (const row of rows) {
+    const key = normalizeAlbumTitleKey(row.title);
+    if (!key) continue;
+    const existing = byTitleKey.get(key);
+    if (!existing) {
+      byTitleKey.set(key, row);
+      continue;
+    }
+
+    const bestCover = existing.cover_url || row.cover_url || '';
+    const bestYear = existing.release_year || row.release_year || null;
+    const bestSpId = existing.spotify_id || row.spotify_id || '';
+    if (
+      bestCover !== existing.cover_url ||
+      bestYear !== existing.release_year ||
+      bestSpId !== existing.spotify_id
+    ) {
+      await run(
+        'UPDATE albums SET cover_url = ?, release_year = ?, spotify_id = ? WHERE id = ?',
+        [bestCover, bestYear, bestSpId, existing.id]
+      );
+      existing.cover_url = bestCover;
+      existing.release_year = bestYear;
+      existing.spotify_id = bestSpId;
+    }
+
+    await run('UPDATE tracks SET album_id = ? WHERE album_id = ?', [
+      existing.id,
+      row.id,
+    ]);
+    await run('DELETE FROM albums WHERE id = ?', [row.id]);
+  }
+}
+
 async function initDb() {
   await run('PRAGMA foreign_keys = ON');
 
@@ -173,7 +220,8 @@ async function initDb() {
       name TEXT NOT NULL,
       avatar_url TEXT DEFAULT '',
       bio TEXT DEFAULT '',
-      spotify_id TEXT DEFAULT ''
+      spotify_id TEXT DEFAULT '',
+      wikipedia_url TEXT DEFAULT ''
     )
   `);
 
@@ -181,6 +229,9 @@ async function initDb() {
   const artistColNames = new Set(artistCols.map((c) => c.name));
   if (!artistColNames.has('spotify_id')) {
     await run("ALTER TABLE artists ADD COLUMN spotify_id TEXT DEFAULT ''");
+  }
+  if (!artistColNames.has('wikipedia_url')) {
+    await run("ALTER TABLE artists ADD COLUMN wikipedia_url TEXT DEFAULT ''");
   }
 
   await run(`
@@ -307,12 +358,20 @@ async function initDb() {
     CREATE TABLE IF NOT EXISTS listening_history (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       track_id INTEGER NOT NULL,
+      user_id INTEGER DEFAULT 0,
       played_at TEXT DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
     )
   `);
 
+  const historyCols = await all('PRAGMA table_info(listening_history)');
+  const historyColNames = new Set(historyCols.map((c) => c.name));
+  if (!historyColNames.has('user_id')) {
+    await run('ALTER TABLE listening_history ADD COLUMN user_id INTEGER DEFAULT 0');
+  }
+
   await cleanupMergedFeaturingArtists();
+  await deduplicateAlbums();
 }
 
 function closeDb() {
@@ -338,4 +397,5 @@ module.exports = {
   initDb,
   closeDb,
   extractPrimaryArtist,
+  normalizeAlbumTitleKey,
 };

@@ -4,6 +4,7 @@ import {
   BadgeCheck,
   CheckCircle2,
   Disc3,
+  ExternalLink,
   Heart,
   Loader2,
   Mic2,
@@ -12,11 +13,13 @@ import {
   Radio,
   Share2,
   Shuffle,
+  X,
 } from 'lucide-react';
 import { resolveMediaUrl } from '../api/client';
 import { usePlayer } from '../context/PlayerContext';
 import type { Album, RouteView, SpotifyArtistItem, Track } from '../types/music';
 import { isArtistFollowed, toggleFollowArtist } from '../utils/followStore';
+import { ClickableArtists } from './ClickableArtists';
 
 export interface UnifiedArtistRelease {
   key: string;
@@ -24,6 +27,7 @@ export interface UnifiedArtistRelease {
   cover_url: string;
   release_year: number | null;
   album_group: 'album' | 'single';
+  release_label?: 'Album' | 'EP' | 'Single';
   local_id?: number;
   spotify_id?: string;
 }
@@ -33,6 +37,9 @@ interface ArtistProfileSectionProps {
   name: string;
   avatarUrl: string;
   bio: string;
+  wikipediaUrl?: string;
+  releaseCount?: number;
+  debutYear?: number | null;
   followers: number;
   genres: string[];
   localArtistId?: number;
@@ -69,6 +76,9 @@ export function ArtistProfileSection({
   name,
   avatarUrl,
   bio,
+  wikipediaUrl,
+  releaseCount,
+  debutYear,
   followers,
   genres,
   localArtistId,
@@ -93,6 +103,7 @@ export function ArtistProfileSection({
   const [discoFilter, setDiscoFilter] = useState<DiscographyFilter>('popular');
   const [showAllDisco, setShowAllDisco] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [aboutModalOpen, setAboutModalOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -101,6 +112,7 @@ export function ArtistProfileSection({
     setDiscoFilter('popular');
     setShowAllDisco(false);
     setMenuOpen(false);
+    setAboutModalOpen(false);
   }, [artistKey]);
 
   useEffect(() => {
@@ -125,7 +137,6 @@ export function ArtistProfileSection({
     if (discoFilter === 'single') {
       return releases.filter((r) => r.album_group === 'single');
     }
-    // Popular releases: prioritize albums + newest releases
     return [...releases].sort((a, b) => (b.release_year || 0) - (a.release_year || 0));
   }, [releases, discoFilter]);
 
@@ -162,6 +173,14 @@ export function ArtistProfileSection({
   };
 
   const resolvedAvatar = resolveMediaUrl(avatarUrl);
+  const totalReleases = releaseCount ?? releases.length;
+  const computedDebut = useMemo(() => {
+    if (debutYear) return debutYear;
+    const yrs = releases
+      .map((r) => r.release_year)
+      .filter((y): y is number => typeof y === 'number' && y > 1900);
+    return yrs.length > 0 ? Math.min(...yrs) : null;
+  }, [debutYear, releases]);
 
   return (
     <div className="min-h-full pb-12">
@@ -195,7 +214,7 @@ export function ArtistProfileSection({
           <div className="min-w-0 flex-1 space-y-2">
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
               <BadgeCheck className="w-5 h-5 text-[#3d91f4] fill-[#3d91f4] stroke-black" />
-              <span>Verified Artist</span>
+              <span>Verified by Spotify</span>
             </div>
 
             <h1 className="text-4xl sm:text-6xl font-black text-white tracking-tight truncate">
@@ -339,12 +358,12 @@ export function ArtistProfileSection({
                       )}
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => onPlayTrackRow(track, idx)}
-                      className="min-w-0 flex items-center gap-3 text-left cursor-pointer"
-                    >
-                      <div className="w-10 h-10 rounded overflow-hidden bg-[#282828] shrink-0 flex items-center justify-center">
+                    <div className="min-w-0 flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => onPlayTrackRow(track, idx)}
+                        className="w-10 h-10 rounded overflow-hidden bg-[#282828] shrink-0 flex items-center justify-center cursor-pointer"
+                      >
                         {track.cover_url ? (
                           <img
                             src={resolveMediaUrl(track.cover_url)}
@@ -354,32 +373,41 @@ export function ArtistProfileSection({
                         ) : (
                           <Disc3 className="w-4 h-4 text-neutral-500" />
                         )}
-                      </div>
+                      </button>
                       <div className="min-w-0 flex-1">
-                        <p
-                          className="text-sm font-medium truncate"
-                          style={{
-                            color: isActive ? 'var(--accent-color)' : '#ffffff',
-                          }}
+                        <button
+                          type="button"
+                          onClick={() => onPlayTrackRow(track, idx)}
+                          className="block max-w-full text-left cursor-pointer"
                         >
-                          {track.title}
-                        </p>
+                          <p
+                            className="text-sm font-medium truncate"
+                            style={{
+                              color: isActive ? 'var(--accent-color)' : '#ffffff',
+                            }}
+                          >
+                            {track.title}
+                          </p>
+                        </button>
                         <div className="flex items-center gap-1.5 text-xs text-neutral-400 truncate">
                           {isCached && (
                             <CheckCircle2 className="w-3.5 h-3.5 text-[#1DB954] shrink-0" />
                           )}
-                          <span className="truncate">
-                            {isRowLoading ? (
-                              <span style={{ color: 'var(--accent-color)' }}>
-                                Loading full track...
-                              </span>
-                            ) : (
-                              track.artist_name || track.album_title || name
-                            )}
-                          </span>
+                          {isRowLoading ? (
+                            <span style={{ color: 'var(--accent-color)' }}>
+                              Loading full track...
+                            </span>
+                          ) : (
+                            <ClickableArtists
+                              artistText={track.artist_name || name}
+                              artistId={track.artist_id}
+                              onNavigate={onNavigate}
+                              className="truncate"
+                            />
+                          )}
                         </div>
                       </div>
-                    </button>
+                    </div>
 
                     <div className="flex items-center gap-3">
                       {onToggleLike && (
@@ -471,45 +499,50 @@ export function ArtistProfileSection({
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
-              {visibleReleases.map((rel) => (
-                <button
-                  key={rel.key}
-                  type="button"
-                  onClick={() => {
-                    if (rel.local_id && rel.local_id > 0) {
-                      onNavigate({ type: 'album', id: rel.local_id });
-                    } else if (rel.spotify_id) {
-                      onNavigate({ type: 'spotify-album', spotifyId: rel.spotify_id });
-                    }
-                  }}
-                  className="p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
-                >
-                  <div className="relative mb-3">
-                    <div className="w-full aspect-square rounded-md overflow-hidden bg-[#282828] shadow-[0_8px_24px_rgba(0,0,0,0.5)] flex items-center justify-center">
-                      {rel.cover_url ? (
-                        <img
-                          src={resolveMediaUrl(rel.cover_url)}
-                          alt={rel.title}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                      ) : (
-                        <Disc3 className="w-10 h-10 text-neutral-500" />
-                      )}
+              {visibleReleases.map((rel) => {
+                const label =
+                  rel.release_label ||
+                  (rel.album_group === 'single' ? 'Single' : 'Album');
+                return (
+                  <button
+                    key={rel.key}
+                    type="button"
+                    onClick={() => {
+                      if (rel.local_id && rel.local_id > 0) {
+                        onNavigate({ type: 'album', id: rel.local_id });
+                      } else if (rel.spotify_id) {
+                        onNavigate({ type: 'spotify-album', spotifyId: rel.spotify_id });
+                      }
+                    }}
+                    className="p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] text-left transition-colors group cursor-pointer"
+                  >
+                    <div className="relative mb-3">
+                      <div className="w-full aspect-square rounded-md overflow-hidden bg-[#282828] shadow-[0_8px_24px_rgba(0,0,0,0.5)] flex items-center justify-center">
+                        {rel.cover_url ? (
+                          <img
+                            src={resolveMediaUrl(rel.cover_url)}
+                            alt={rel.title}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        ) : (
+                          <Disc3 className="w-10 h-10 text-neutral-500" />
+                        )}
+                      </div>
+                      <span
+                        className="w-10 h-10 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
+                        style={{ backgroundColor: 'var(--accent-color)' }}
+                      >
+                        <Play className="w-4 h-4 fill-black ml-0.5" />
+                      </span>
                     </div>
-                    <span
-                      className="w-10 h-10 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
-                      style={{ backgroundColor: 'var(--accent-color)' }}
-                    >
-                      <Play className="w-4 h-4 fill-black ml-0.5" />
-                    </span>
-                  </div>
-                  <p className="text-sm font-bold text-white truncate">{rel.title}</p>
-                  <p className="text-xs text-[#a7a7a7] mt-1">
-                    {rel.release_year ? `${rel.release_year} • ` : ''}
-                    {rel.album_group === 'single' ? 'Single' : 'Album'}
-                  </p>
-                </button>
-              ))}
+                    <p className="text-sm font-bold text-white truncate">{rel.title}</p>
+                    <p className="text-xs text-[#a7a7a7] mt-1">
+                      {rel.release_year ? `${rel.release_year} • ` : ''}
+                      {label}
+                    </p>
+                  </button>
+                );
+              })}
             </div>
           </section>
         )}
@@ -551,48 +584,139 @@ export function ArtistProfileSection({
           </section>
         )}
 
-        {/* About Card */}
+        {/* Clickable Spotify-Style About Card */}
         <section>
           <h2 className="text-2xl font-bold text-white mb-3">About</h2>
-          <div className="relative rounded-xl overflow-hidden bg-[#181818] hover:scale-[1.005] transition-transform max-w-3xl min-h-[240px] flex flex-col justify-end p-6 shadow-xl">
+          <button
+            type="button"
+            onClick={() => setAboutModalOpen(true)}
+            className="relative w-full text-left rounded-xl overflow-hidden bg-[#181818] hover:scale-[1.006] transition-transform max-w-3xl min-h-[260px] flex flex-col justify-end p-6 shadow-xl cursor-pointer group"
+          >
             {resolvedAvatar && (
               <>
                 <img
                   src={resolvedAvatar}
                   alt={name}
-                  className="absolute inset-0 w-full h-full object-cover opacity-35 pointer-events-none"
+                  className="absolute inset-0 w-full h-full object-cover opacity-45 group-hover:opacity-55 transition-opacity pointer-events-none"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/55 to-black/20 pointer-events-none" />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/55 to-black/15 pointer-events-none" />
               </>
             )}
 
-            <div className="relative z-10 space-y-2.5">
+            <div className="relative z-10 space-y-2">
               {followers > 0 && (
                 <p className="text-lg font-extrabold text-white">
                   {followers.toLocaleString()} followers
                 </p>
               )}
 
-              {genres.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {genres.slice(0, 5).map((g) => (
-                    <span
-                      key={g}
-                      className="px-2.5 py-0.5 rounded-full bg-white/15 text-[11px] font-semibold text-white capitalize"
-                    >
-                      {g}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              <p className="text-sm text-neutral-200 leading-relaxed max-w-2xl">
+              <p className="text-sm text-neutral-200 leading-relaxed max-w-2xl line-clamp-3">
                 {bio || `${name} official catalog and discography on SonicStream.`}
               </p>
             </div>
-          </div>
+          </button>
         </section>
       </div>
+
+      {/* Spotify-Style Artist About Modal */}
+      {aboutModalOpen && (
+        <div
+          onClick={() => setAboutModalOpen(false)}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl max-h-[88vh] overflow-y-auto dark-scrollbar rounded-2xl bg-[#181818] shadow-2xl relative"
+          >
+            <button
+              type="button"
+              onClick={() => setAboutModalOpen(false)}
+              title="Close"
+              className="w-9 h-9 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center absolute right-4 top-4 z-20 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="relative h-64 bg-[#282828] overflow-hidden">
+              {resolvedAvatar && (
+                <img
+                  src={resolvedAvatar}
+                  alt={name}
+                  className="w-full h-full object-cover"
+                />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-[#181818] via-black/30 to-transparent" />
+              <div className="absolute bottom-4 left-6 right-6">
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-white mb-1">
+                  <BadgeCheck className="w-4 h-4 text-[#3d91f4] fill-[#3d91f4] stroke-black" />
+                  <span>Verified by Spotify</span>
+                </div>
+                <h2 className="text-3xl font-black text-white">{name}</h2>
+              </div>
+            </div>
+
+            <div className="p-6 grid grid-cols-1 md:grid-cols-[200px_1fr] gap-6">
+              <div className="space-y-4">
+                {followers > 0 && (
+                  <div>
+                    <p className="text-2xl font-black text-white">
+                      {followers.toLocaleString()}
+                    </p>
+                    <p className="text-xs text-neutral-400">Followers</p>
+                  </div>
+                )}
+
+                {genres.length > 0 && (
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-neutral-400 mb-1.5">
+                      Genres
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {genres.slice(0, 6).map((g) => (
+                        <span
+                          key={g}
+                          className="px-2.5 py-0.5 rounded-full bg-white/10 text-[11px] font-semibold text-white capitalize"
+                        >
+                          {g}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-white/10 space-y-1 text-xs text-neutral-300">
+                  <p className="font-bold text-white">Artist details</p>
+                  <p>Verified by Spotify</p>
+                  {totalReleases > 0 && (
+                    <p>
+                      {totalReleases} release{totalReleases === 1 ? '' : 's'}
+                      {computedDebut ? ` since ${computedDebut}` : ''}
+                    </p>
+                  )}
+                </div>
+
+                {wikipediaUrl && (
+                  <a
+                    href={wikipediaUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1DB954] hover:underline"
+                  >
+                    <span>Read on Wikipedia</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+              </div>
+
+              <div>
+                <p className="text-sm text-neutral-200 leading-relaxed whitespace-pre-line">
+                  {bio || `${name} official catalog and discography on SonicStream.`}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -604,6 +728,8 @@ export function mapLocalAlbumsToReleases(albums: Album[]): UnifiedArtistRelease[
     cover_url: al.cover_url,
     release_year: al.release_year,
     album_group: al.album_group === 'single' ? 'single' : 'album',
+    release_label:
+      al.release_label || (al.album_group === 'single' ? 'Single' : 'Album'),
     local_id: al.id > 0 ? al.id : undefined,
     spotify_id: al.spotify_id,
   }));

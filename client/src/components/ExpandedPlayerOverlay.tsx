@@ -26,6 +26,7 @@ import { api, resolveMediaUrl } from '../api/client';
 import { usePlayer } from '../context/PlayerContext';
 import type { RouteView, Track } from '../types/music';
 import { parseLyrics } from '../utils/lrcParser';
+import { ClickableArtists } from './ClickableArtists';
 import { EqSpeedPopover } from './EqSpeedPopover';
 import { WaveformCanvas } from './WaveformCanvas';
 
@@ -94,10 +95,42 @@ export function ExpandedPlayerOverlay({
   const [videoWidthPct, setVideoWidthPct] = useState<number>(readStoredSplitPct);
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
   const [isVideoFullscreen, setIsVideoFullscreen] = useState(false);
+  const [videoLyricsOffset, setVideoLyricsOffset] = useState<number>(0);
 
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const videoContainerRef = useRef<HTMLDivElement | null>(null);
   const activeLyricRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!currentTrack) {
+      setVideoLyricsOffset(0);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(
+        `sonic_stream_video_lyrics_offset_${currentTrack.id}`
+      );
+      const parsed = raw ? Number(raw) : 0;
+      setVideoLyricsOffset(Number.isFinite(parsed) ? parsed : 0);
+    } catch {
+      setVideoLyricsOffset(0);
+    }
+  }, [currentTrack?.id]);
+
+  const adjustVideoLyricsOffset = (nextOffset: number) => {
+    const rounded = Math.round(nextOffset * 10) / 10;
+    setVideoLyricsOffset(rounded);
+    if (currentTrack) {
+      try {
+        localStorage.setItem(
+          `sonic_stream_video_lyrics_offset_${currentTrack.id}`,
+          String(rounded)
+        );
+      } catch {
+        // Ignore storage errors.
+      }
+    }
+  };
 
   const coverUrl = currentTrack?.cover_url || '';
   const canvasGifUrl = currentTrack?.canvas_gif_url || '';
@@ -159,19 +192,24 @@ export function ExpandedPlayerOverlay({
     [currentTrack?.lyrics]
   );
 
+  const effectiveLyricTime =
+    mediaMode === 'video'
+      ? Math.max(0, currentTime + videoLyricsOffset)
+      : currentTime;
+
   const activeLyricIdx = useMemo(() => {
     if (!parsedLyrics.isSynced || parsedLyrics.lines.length === 0) return -1;
     let idx = -1;
     for (let i = 0; i < parsedLyrics.lines.length; i++) {
       const t = parsedLyrics.lines[i].timeSec;
-      if (t !== null && currentTime >= t) {
+      if (t !== null && effectiveLyricTime >= t) {
         idx = i;
       } else {
         break;
       }
     }
     return idx;
-  }, [parsedLyrics, currentTime]);
+  }, [parsedLyrics, effectiveLyricTime]);
 
   const activeLyricText =
     activeLyricIdx >= 0 ? parsedLyrics.lines[activeLyricIdx]?.text || '' : '';
@@ -508,14 +546,50 @@ export function ExpandedPlayerOverlay({
                   </div>
 
                   <div className="flex-1 min-w-0 min-h-0 rounded-xl bg-black/30 backdrop-blur-sm flex flex-col overflow-hidden">
-                    <div className="px-5 py-3 border-b border-white/10 flex items-center justify-between shrink-0">
+                    <div className="px-5 py-3 border-b border-white/10 flex items-center justify-between gap-2 flex-wrap shrink-0">
                       <span className="text-[11px] font-bold uppercase tracking-widest text-neutral-300">
                         {parsedLyrics.isSynced ? 'Synced Lyrics' : 'Lyrics'}
                       </span>
-                      {parsedLyrics.isSynced && (
-                        <span className="text-[11px] text-neutral-400">
-                          Click any line to seek
-                        </span>
+
+                      {mediaMode === 'video' ? (
+                        <div className="flex items-center gap-1.5 text-[11px]">
+                          <span className="font-mono text-neutral-300 mr-1">
+                            Sync: {videoLyricsOffset >= 0 ? `+${videoLyricsOffset.toFixed(1)}` : videoLyricsOffset.toFixed(1)}s
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              adjustVideoLyricsOffset(videoLyricsOffset - 0.5)
+                            }
+                            className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white font-mono cursor-pointer"
+                          >
+                            -0.5s
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              adjustVideoLyricsOffset(videoLyricsOffset + 0.5)
+                            }
+                            className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white font-mono cursor-pointer"
+                          >
+                            +0.5s
+                          </button>
+                          {videoLyricsOffset !== 0 && (
+                            <button
+                              type="button"
+                              onClick={() => adjustVideoLyricsOffset(0)}
+                              className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-neutral-300 hover:text-white cursor-pointer"
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        parsedLyrics.isSynced && (
+                          <span className="text-[11px] text-neutral-400">
+                            Click any line to seek
+                          </span>
+                        )
                       )}
                     </div>
 
@@ -591,18 +665,14 @@ export function ExpandedPlayerOverlay({
                   {currentTrack.title}
                 </h2>
                 <div className="flex items-center justify-center gap-2 mt-1 text-sm text-neutral-300">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (currentTrack.artist_id > 0) {
-                        handleCollapse();
-                        onNavigate({ type: 'artist', id: currentTrack.artist_id });
-                      }
+                  <ClickableArtists
+                    artistText={currentTrack.artist_name || 'Artist'}
+                    artistId={currentTrack.artist_id}
+                    onNavigate={(view) => {
+                      handleCollapse();
+                      onNavigate(view);
                     }}
-                    className="hover:underline hover:text-white cursor-pointer"
-                  >
-                    {currentTrack.artist_name || 'Artist'}
-                  </button>
+                  />
                   {currentTrack.album_id && currentTrack.album_id > 0 && (
                     <>
                       <span className="text-neutral-500">•</span>

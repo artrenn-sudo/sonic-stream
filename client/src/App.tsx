@@ -18,6 +18,7 @@ import { SearchView } from './components/SearchView';
 import { SpotifyDetailView } from './components/SpotifyDetailView';
 import {
   readGuestGenres,
+  readStoredCloseBehavior,
   TastePreferencesModal,
 } from './components/TastePreferencesModal';
 import { Toast } from './components/Toast';
@@ -83,6 +84,7 @@ export function App() {
   const {
     playTrack,
     togglePlay,
+    stopAndDismiss,
     seek,
     currentTime,
     toggleMute,
@@ -92,6 +94,7 @@ export function App() {
     registerLikeHandler,
     setQueueOpen,
     joinJamSession,
+    refreshStats,
     userQueue,
   } = usePlayer();
 
@@ -292,16 +295,27 @@ export function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [togglePlay, seek, currentTime, toggleMute]);
 
-  // System tray Play/Pause IPC listener when running inside Electron
+  // System tray Play/Pause, close behavior sync, and pause-before-quit IPC listeners
   useEffect(() => {
-    const bridge = (
-      window as unknown as {
-        sonicElectron?: { onTogglePlay?: (cb: () => void) => () => void };
-      }
-    ).sonicElectron;
-    if (!bridge?.onTogglePlay) return;
-    return bridge.onTogglePlay(() => togglePlay());
-  }, [togglePlay]);
+    const win = window as unknown as {
+      sonicElectron?: { onTogglePlay?: (cb: () => void) => () => void };
+      electronAPI?: {
+        setCloseBehavior?: (mode: 'tray' | 'quit') => Promise<unknown>;
+        onPauseBeforeQuit?: (cb: () => void) => () => void;
+      };
+    };
+
+    const unsubToggle = win.sonicElectron?.onTogglePlay?.(() => togglePlay());
+    void win.electronAPI?.setCloseBehavior?.(readStoredCloseBehavior());
+    const unsubPauseQuit = win.electronAPI?.onPauseBeforeQuit?.(() => {
+      stopAndDismiss();
+    });
+
+    return () => {
+      unsubToggle?.();
+      unsubPauseQuit?.();
+    };
+  }, [togglePlay, stopAndDismiss]);
 
   const canGoBack = historyIndex > 0;
   const canGoForward = historyIndex < history.length - 1;
@@ -410,6 +424,10 @@ export function App() {
         setAuthModalOpen(true);
         return;
       }
+      if (playlist.user_id && playlist.user_id !== user.id) {
+        showToast(`Added "${track.title}" to ${playlist.title} for this session`);
+        return;
+      }
       try {
         const res = await api.addTrackToPlaylist(playlist.id, track.id);
         setDetailRefreshKey((k) => k + 1);
@@ -427,6 +445,11 @@ export function App() {
 
   const handleRemoveFromPlaylist = useCallback(
     async (playlistId: number, track: Track) => {
+      const targetPlaylist = homeData.playlists.find((p) => p.id === playlistId);
+      if (targetPlaylist && targetPlaylist.user_id && targetPlaylist.user_id !== user?.id) {
+        showToast(`Removed "${track.title}" for this session`);
+        return;
+      }
       try {
         await api.removeTrackFromPlaylist(playlistId, track.id);
         setDetailRefreshKey((k) => k + 1);
@@ -435,7 +458,7 @@ export function App() {
         showToast(err instanceof Error ? err.message : 'Could not remove track');
       }
     },
-    [showToast]
+    [homeData.playlists, user?.id, showToast]
   );
 
   const handleSelectSpotifyTrack = useCallback(
@@ -455,11 +478,16 @@ export function App() {
   const handleLogout = useCallback(() => {
     setStoredToken(null);
     setUser(null);
+    setHomeData({ playlists: [], artists: [], albums: [] });
+    setSearchQuery('');
+    setDetailRefreshKey((k) => k + 1);
     document.documentElement.style.setProperty('--accent-color', '#1DB954');
     if (currentView.type === 'profile') {
       navigateTo({ type: 'home' });
     }
-  }, [currentView.type, navigateTo]);
+    loadHome();
+    refreshStats();
+  }, [currentView.type, navigateTo, loadHome, refreshStats]);
 
   const userPlaylists = user
     ? homeData.playlists.filter((p) => p.user_id === user.id)
@@ -547,7 +575,7 @@ export function App() {
             onLibraryChanged={loadHome}
           />
         ) : currentView.type === 'lyrics' ? (
-          <LyricsView />
+          <LyricsView onNavigate={navigateTo} />
         ) : currentView.type === 'profile' && user ? (
           <ProfileView
             user={user}
@@ -608,6 +636,7 @@ export function App() {
               onClose={() => setIsRightOpen(false)}
               onOpenLyrics={() => navigateTo({ type: 'lyrics' })}
               onShowToast={showToast}
+              onNavigate={navigateTo}
             />
           </>
         )}
@@ -618,6 +647,7 @@ export function App() {
         onToggleRightSidebar={() => setIsRightOpen((prev) => !prev)}
         onOpenLyrics={() => navigateTo({ type: 'lyrics' })}
         onToggleLike={handleToggleLikeTrack}
+        onNavigate={navigateTo}
       />
 
       <ExpandedPlayerOverlay
@@ -625,7 +655,7 @@ export function App() {
         onToggleLike={handleToggleLikeTrack}
       />
 
-      <QueuePanel />
+      <QueuePanel onNavigate={navigateTo} />
 
       <TrackContextMenu
         track={contextMenu?.track || null}
@@ -657,8 +687,12 @@ export function App() {
         isOpen={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
         onSuccess={(loggedInUser) => {
+          setHomeData({ playlists: [], artists: [], albums: [] });
+          setSearchQuery('');
           setUser(loggedInUser);
           setDetailRefreshKey((k) => k + 1);
+          loadHome();
+          refreshStats();
         }}
       />
 

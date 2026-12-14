@@ -1,6 +1,8 @@
 import { Disc3, Radio, X } from 'lucide-react';
 import { resolveMediaUrl } from '../api/client';
 import { usePlayer } from '../context/PlayerContext';
+import type { RouteView } from '../types/music';
+import { ClickableArtists } from './ClickableArtists';
 import { JamSessionPanel } from './JamSessionPanel';
 import { TransitionEditorPanel } from './TransitionEditorPanel';
 
@@ -9,6 +11,7 @@ interface RightSidebarProps {
   currentUserName: string;
   onClose: () => void;
   onOpenLyrics: () => void;
+  onNavigate: (view: RouteView) => void;
   onShowToast: (msg: string) => void;
 }
 
@@ -17,6 +20,7 @@ export function RightSidebar({
   currentUserName,
   onClose,
   onOpenLyrics,
+  onNavigate,
   onShowToast,
 }: RightSidebarProps) {
   const {
@@ -115,9 +119,18 @@ export function RightSidebar({
           <h2 className="text-xl font-bold text-white leading-tight truncate">
             {currentTrack?.title || 'Nothing playing'}
           </h2>
-          <p className="text-sm text-neutral-400 mt-1 truncate">
-            {currentTrack?.artist_name || 'Pick a song to start listening'}
-          </p>
+          {currentTrack ? (
+            <ClickableArtists
+              artistText={currentTrack.artist_name || 'Artist'}
+              artistId={currentTrack.artist_id}
+              onNavigate={onNavigate}
+              className="text-sm text-neutral-400 mt-1 truncate block"
+            />
+          ) : (
+            <p className="text-sm text-neutral-400 mt-1 truncate">
+              Pick a song to start listening
+            </p>
+          )}
         </div>
 
         <button

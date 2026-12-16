@@ -546,8 +546,9 @@ function cleanupPartialVideoFiles(trackId, quality) {
   }
 }
 
-async function resolveOfficialMvYoutubeId(track) {
+async function resolveOfficialMvYoutubeId(track, force = false) {
   const existingLocked =
+    !force &&
     typeof track.video_youtube_id === 'string' &&
     /^[a-zA-Z0-9_-]{4,32}$/.test(track.video_youtube_id.trim())
       ? track.video_youtube_id.trim()
@@ -556,9 +557,9 @@ async function resolveOfficialMvYoutubeId(track) {
     return existingLocked;
   }
 
-  // If user explicitly imported a non-Topic YouTube video from Discover, preserve its videoId
+  // If user explicitly imported a non-Topic YouTube video from Discover, preserve its videoId unless forcing Official MV lookup
   const ytImportMatch = String(track.file_url || '').match(/\/yt_([a-zA-Z0-9_-]{4,32})\.mp3$/);
-  if (ytImportMatch && !/-\s*topic/i.test(String(track.artist_name || ''))) {
+  if (!force && ytImportMatch && !/-\s*topic/i.test(String(track.artist_name || ''))) {
     const directId = ytImportMatch[1];
     await run('UPDATE tracks SET video_youtube_id = ? WHERE id = ?', [directId, track.id]);
     return directId;
@@ -627,28 +628,44 @@ async function resolveOfficialMvYoutubeId(track) {
   return chosen.videoId;
 }
 
-async function performVideoFetch(track, quality = '720') {
+function removeAllCachedVideosForTrack(trackId) {
+  if (!fs.existsSync(VIDEO_DIR)) return;
+  const prefix = `vid_${trackId}_`;
+  try {
+    for (const name of fs.readdirSync(VIDEO_DIR)) {
+      if (name.startsWith(prefix) || name === `vid_${trackId}.mp4`) {
+        fs.unlinkSync(path.join(VIDEO_DIR, name));
+      }
+    }
+  } catch {
+    // Ignore locked file errors.
+  }
+}
+
+async function performVideoFetch(track, quality = '720', force = false) {
   const q = normalizeVideoQuality(quality);
   fs.mkdirSync(VIDEO_DIR, { recursive: true });
 
-  const videoYoutubeId = await resolveOfficialMvYoutubeId(track);
+  if (force) {
+    removeAllCachedVideosForTrack(track.id);
+    await run("UPDATE tracks SET video_youtube_id = '', video_url = '' WHERE id = ?", [
+      track.id,
+    ]);
+  }
+
+  const videoYoutubeId = await resolveOfficialMvYoutubeId(track, force);
   const outputMp4 = path.join(VIDEO_DIR, `vid_${track.id}_${q}p.mp4`);
   const outputTemplate = path.join(VIDEO_DIR, `vid_${track.id}_${q}p.%(ext)s`);
   const watchUrl = `https://www.youtube.com/watch?v=${videoYoutubeId}`;
 
   cleanupPartialVideoFiles(track.id, q);
 
-  // Attempt 1: H.264 (avc1) MP4 at requested quality with resilient player clients + IPv4
-  let downloadedOk = false;
   try {
     await execFileAsync(
       'yt-dlp',
       [
-        '--extractor-args',
-        'youtube:player_client=android,ios,web',
-        '--force-ipv4',
         '-f',
-        `bestvideo[height<=${q}][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=${q}][ext=mp4]+bestaudio[ext=m4a]/best[height<=${q}][ext=mp4]/best[ext=mp4]`,
+        `bv*[height<=${q}][ext=mp4]+ba[ext=m4a]/bv*[height<=${q}]+ba/b[height<=${q}]/b`,
         '--merge-output-format',
         'mp4',
         '--no-playlist',
@@ -659,62 +676,24 @@ async function performVideoFetch(track, quality = '720') {
       ],
       { timeout: 180000, maxBuffer: 10 * 1024 * 1024 }
     );
-    if (fs.existsSync(outputMp4) && fs.statSync(outputMp4).size > 0) {
-      downloadedOk = true;
-    }
-  } catch (attempt1Err) {
-    console.warn(
-      `[Video Fetch Attempt 1 failed for track ${track.id} @ ${q}p, retrying progressive fallback]:`,
-      attempt1Err?.message || attempt1Err
-    );
-  }
-
-  // Attempt 2: Automatic progressive MP4 fallback on HTTP 403 / DASH failure
-  if (!downloadedOk) {
+  } catch (dlErr) {
     cleanupPartialVideoFiles(track.id, q);
-    try {
-      await execFileAsync(
-        'yt-dlp',
-        [
-          '--extractor-args',
-          'youtube:player_client=ios,android',
-          '--force-ipv4',
-          '-f',
-          'best[height<=720][ext=mp4]/best[ext=mp4]/best',
-          '--merge-output-format',
-          'mp4',
-          '--no-playlist',
-          '--no-warnings',
-          '-o',
-          outputTemplate,
-          watchUrl,
-        ],
-        { timeout: 180000, maxBuffer: 10 * 1024 * 1024 }
-      );
-      if (fs.existsSync(outputMp4) && fs.statSync(outputMp4).size > 0) {
-        downloadedOk = true;
-      }
-    } catch (attempt2Err) {
-      cleanupPartialVideoFiles(track.id, q);
-      throw new Error(
-        attempt2Err?.message || 'Video download failed after fallback retry'
-      );
-    }
+    throw new Error(dlErr?.message || 'Video download failed');
   }
 
-  if (!downloadedOk || !fs.existsSync(outputMp4) || fs.statSync(outputMp4).size === 0) {
+  if (!fs.existsSync(outputMp4) || fs.statSync(outputMp4).size === 0) {
     cleanupPartialVideoFiles(track.id, q);
     throw new Error('Video download failed: valid MP4 output not found');
   }
 
-  const videoUrl = `/uploads/video/vid_${track.id}_${q}p.mp4`;
+  const dbVideoUrl = `/uploads/video/vid_${track.id}_${q}p.mp4`;
   await run('UPDATE tracks SET video_url = ?, video_youtube_id = ? WHERE id = ?', [
-    videoUrl,
+    dbVideoUrl,
     videoYoutubeId,
     track.id,
   ]);
   return {
-    video_url: videoUrl,
+    video_url: force ? `${dbVideoUrl}?t=${Date.now()}` : dbVideoUrl,
     quality: q,
     video_youtube_id: videoYoutubeId,
     cached: false,
@@ -724,6 +703,7 @@ async function performVideoFetch(track, quality = '720') {
 router.post('/tracks/:id/fetch-video', async (req, res) => {
   try {
     const quality = normalizeVideoQuality(req.body?.quality || req.query?.quality);
+    const force = Boolean(req.body?.force === true || req.query?.force === 'true');
     const track = await get(
       `SELECT t.id, t.title, t.file_url, t.video_url, t.video_youtube_id,
               COALESCE(NULLIF(ar.name, ''), t.artist_credit) AS artist_name
@@ -739,6 +719,7 @@ router.post('/tracks/:id/fetch-video', async (req, res) => {
     const expectedFileName = `vid_${track.id}_${quality}p.mp4`;
     const expectedDiskPath = path.join(VIDEO_DIR, expectedFileName);
     if (
+      !force &&
       track.video_youtube_id &&
       fs.existsSync(expectedDiskPath) &&
       fs.statSync(expectedDiskPath).size > 0
@@ -755,10 +736,10 @@ router.post('/tracks/:id/fetch-video', async (req, res) => {
       });
     }
 
-    const lockKey = `${track.id}:${quality}`;
+    const lockKey = `${track.id}:${quality}:${force ? 'force' : 'normal'}`;
     let promise = inFlightVideos.get(lockKey);
     if (!promise) {
-      promise = performVideoFetch(track, quality).finally(() => {
+      promise = performVideoFetch(track, quality, force).finally(() => {
         inFlightVideos.delete(lockKey);
       });
       inFlightVideos.set(lockKey, promise);

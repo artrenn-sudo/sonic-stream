@@ -46,6 +46,7 @@ export interface Album {
   artist_name?: string;
   spotify_id?: string;
   album_group?: string;
+  total_tracks?: number;
   release_label?: 'Album' | 'EP' | 'Single';
 }
 

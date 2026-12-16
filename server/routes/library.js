@@ -600,7 +600,7 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
 router.get('/albums/:id', optionalAuth, async (req, res) => {
   try {
     const album = await get(
-      `SELECT a.id, a.title, a.artist_id, a.cover_url, a.release_year,
+      `SELECT a.id, a.title, a.artist_id, a.cover_url, a.release_year, a.spotify_id,
               ar.name AS artist_name
        FROM albums a
        LEFT JOIN artists ar ON ar.id = a.artist_id
@@ -632,34 +632,64 @@ router.get('/albums/:id', optionalAuth, async (req, res) => {
       ),
     ]);
 
-    const localTracks = withLikedFlag(rawTracks);
+    const isDiskCached = (fileUrl, isPreview) => {
+      if (!fileUrl || typeof fileUrl !== 'string' || Number(isPreview) === 1) return false;
+      const rel = fileUrl.replace(/^\/+/, '').replace(/^uploads[\\/]/, '');
+      return fs.existsSync(path.join(UPLOADS_ROOT, rel));
+    };
+
+    const localTracks = withLikedFlag(rawTracks).map((lt) => ({
+      ...lt,
+      is_cached: isDiskCached(lt.file_url, lt.is_preview),
+    }));
     let mergedTracks = [...localTracks];
 
-    if (getCredentials().configured && (!album.cover_url || localTracks.length <= 3)) {
+    if (getCredentials().configured) {
       try {
-        const spAlMatch = await findSpotifyAlbumByTitle(
-          album.title,
-          album.artist_name || artist?.name || ''
-        );
-        if (spAlMatch?.spotify_id) {
-          const spDetail = await getSpotifyAlbumDetail(spAlMatch.spotify_id);
-          const hdCover = spDetail.album.cover_url || spAlMatch.cover_url || '';
+        let targetSpotifyId = String(album.spotify_id || '').trim();
+        let fallbackCover = '';
+        if (!targetSpotifyId) {
+          const spAlMatch = await findSpotifyAlbumByTitle(
+            album.title,
+            album.artist_name || artist?.name || ''
+          );
+          if (spAlMatch?.spotify_id) {
+            targetSpotifyId = spAlMatch.spotify_id;
+            fallbackCover = spAlMatch.cover_url || '';
+          }
+        }
 
-          if (hdCover && album.cover_url !== hdCover) {
+        if (targetSpotifyId) {
+          const spDetail = await getSpotifyAlbumDetail(targetSpotifyId);
+          const hdCover = spDetail.album.cover_url || fallbackCover || '';
+
+          if (
+            (hdCover && album.cover_url !== hdCover) ||
+            album.spotify_id !== targetSpotifyId ||
+            (!album.release_year && spDetail.album.release_year)
+          ) {
+            const nextCover = hdCover || album.cover_url || '';
             await run(
-              'UPDATE albums SET cover_url = ?, release_year = COALESCE(release_year, ?) WHERE id = ?',
-              [hdCover, spDetail.album.release_year, album.id]
+              'UPDATE albums SET cover_url = ?, release_year = COALESCE(release_year, ?), spotify_id = ? WHERE id = ?',
+              [nextCover, spDetail.album.release_year, targetSpotifyId, album.id]
             );
-            album.cover_url = hdCover;
+            album.cover_url = nextCover;
+            album.spotify_id = targetSpotifyId;
             if (!album.release_year && spDetail.album.release_year) {
               album.release_year = spDetail.album.release_year;
             }
-            await run(
-              `UPDATE tracks
-               SET cover_url = ?
-               WHERE album_id = ? AND (cover_url IS NULL OR cover_url = '')`,
-              [hdCover, album.id]
-            );
+            if (nextCover) {
+              await run(
+                `UPDATE tracks
+                 SET cover_url = ?
+                 WHERE album_id = ? AND (cover_url IS NULL OR cover_url = '')`,
+                [nextCover, album.id]
+              );
+            }
+          }
+
+          if (spDetail.album.release_label) {
+            album.release_label = spDetail.album.release_label;
           }
 
           if (artist && !artist.avatar_url) {
@@ -690,6 +720,8 @@ router.get('/albums/:id', optionalAuth, async (req, res) => {
                 usedLocalIds.add(matchedLocal.id);
                 ordered.push({
                   ...matchedLocal,
+                  spotify_id: matchedLocal.spotify_id || spTr.spotify_id || '',
+                  popularity: Number(spTr.popularity) || matchedLocal.popularity || 0,
                   cover_url: matchedLocal.cover_url || hdCover || spTr.cover_url,
                 });
               } else {
@@ -705,12 +737,14 @@ router.get('/albums/:id', optionalAuth, async (req, res) => {
                   genre: 'Spotify',
                   lyrics: '',
                   play_count: 0,
+                  popularity: Number(spTr.popularity) || 0,
                   is_preview: 0,
                   spotify_id: spTr.spotify_id,
                   artist_name:
                     spTr.artist_name || album.artist_name || artist?.name || 'Artist',
                   album_title: album.title,
                   is_liked: false,
+                  is_cached: false,
                 });
               }
             });
@@ -735,6 +769,7 @@ router.get('/albums/:id', optionalAuth, async (req, res) => {
     if (!album.cover_url) {
       album.cover_url = mergedTracks.find((t) => t.cover_url)?.cover_url || '';
     }
+    album.total_tracks = mergedTracks.length;
 
     return res.json({ album, artist, tracks: mergedTracks });
   } catch (err) {

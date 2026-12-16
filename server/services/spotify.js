@@ -989,14 +989,24 @@ async function findSpotifyAlbumByTitle(title, artistName = '') {
   const strippedTitle = cleanTitle
     .replace(/\s*[-–—]\s*(the\s+\d+\w*\s+(mini\s+)?album|single|ep).*$/i, '')
     .trim();
+  const searchTitle = strippedTitle || cleanTitle;
 
-  const query = cleanArtist
-    ? `${strippedTitle || cleanTitle} ${cleanArtist}`
-    : cleanTitle;
-  const data = await spotifyGet(
-    `/search?q=${encodeURIComponent(query)}&type=album&market=US&limit=10`
-  );
-  const items = (data.albums?.items || []).map(mapSpotifyAlbum);
+  let items = [];
+  if (cleanArtist) {
+    const strictQuery = `album:"${searchTitle}" artist:"${cleanArtist}"`;
+    const strictData = await spotifyGet(
+      `/search?q=${encodeURIComponent(strictQuery)}&type=album&market=US&limit=10`
+    );
+    items = (strictData.albums?.items || []).filter(Boolean).map(mapSpotifyAlbum);
+  }
+
+  if (items.length === 0) {
+    const broadQuery = cleanArtist ? `${searchTitle} ${cleanArtist}` : cleanTitle;
+    const broadData = await spotifyGet(
+      `/search?q=${encodeURIComponent(broadQuery)}&type=album&market=US&limit=10`
+    );
+    items = (broadData.albums?.items || []).filter(Boolean).map(mapSpotifyAlbum);
+  }
   if (items.length === 0) return null;
 
   const normTitle = normalizeName(cleanTitle);

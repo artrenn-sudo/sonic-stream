@@ -190,7 +190,8 @@ interface PlayerContextValue {
   setMixingEnabled: (enabled: boolean) => void;
   dismissPreviewNotice: () => void;
   switchMediaMode: (mode: MediaMode) => void;
-  changeVideoQuality: (quality: '360' | '480' | '720' | '1080') => void;
+  changeVideoQuality: (quality: '360' | '480' | '720' | '1080', force?: boolean) => void;
+  refreshOfficialVideo: () => void;
   retryVideoFetch: () => void;
   clearVideoError: () => void;
   reportVideoPlaybackError: (msg?: string) => void;
@@ -1477,7 +1478,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   );
 
   const changeVideoQuality = useCallback(
-    (quality: '360' | '480' | '720' | '1080') => {
+    (quality: '360' | '480' | '720' | '1080', force = false) => {
       const active = stateRef.current.currentTrack;
       if (!active || active.id <= 0) return;
 
@@ -1502,7 +1503,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const requestTrackId = active.id;
       try {
         api
-          .fetchTrackVideo(requestTrackId, quality)
+          .fetchTrackVideo(requestTrackId, quality, force)
           .then(({ video_url }) => {
             setCurrentTrack((prev) =>
               prev && prev.id === requestTrackId ? { ...prev, video_url } : prev
@@ -1518,7 +1519,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             setVideoError(
               err instanceof Error
                 ? err.message
-                : `Unable to switch resolution to ${quality}p`
+                : force
+                  ? 'Unable to refresh Official MV'
+                  : `Unable to switch resolution to ${quality}p`
             );
           })
           .finally(() => {
@@ -1532,8 +1535,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     []
   );
 
+  const refreshOfficialVideo = useCallback(() => {
+    changeVideoQuality(videoQuality, true);
+  }, [changeVideoQuality, videoQuality]);
+
   const retryVideoFetch = useCallback(() => {
-    changeVideoQuality(videoQuality);
+    changeVideoQuality(videoQuality, false);
   }, [changeVideoQuality, videoQuality]);
 
   const clearVideoError = useCallback(() => {
@@ -1972,6 +1979,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         dismissPreviewNotice,
         switchMediaMode,
         changeVideoQuality,
+        refreshOfficialVideo,
         retryVideoFetch,
         clearVideoError,
         reportVideoPlaybackError,

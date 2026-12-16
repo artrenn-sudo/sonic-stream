@@ -196,12 +196,16 @@ export const api = {
       method: 'POST',
     }),
 
-  fetchTrackVideo: (trackId: number, quality: '360' | '480' | '720' | '1080' = '720') =>
+  fetchTrackVideo: (
+    trackId: number,
+    quality: '360' | '480' | '720' | '1080' = '720',
+    force = false
+  ) =>
     request<{ video_url: string; quality?: string; cached: boolean }>(
       `/api/tracks/${trackId}/fetch-video`,
       {
         method: 'POST',
-        body: JSON.stringify({ quality }),
+        body: JSON.stringify({ quality, force }),
       }
     ),
 

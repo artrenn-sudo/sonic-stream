@@ -2,6 +2,59 @@ const fs = require('fs');
 const path = require('path');
 const sqlite3 = require('sqlite3').verbose();
 
+function ensureCliToolsOnPath() {
+  if (process.platform !== 'win32') return;
+  const localAppData = process.env.LOCALAPPDATA;
+  if (!localAppData) return;
+
+  const extraDirs = [];
+  const wingetLinks = path.join(localAppData, 'Microsoft', 'WinGet', 'Links');
+  if (fs.existsSync(wingetLinks)) {
+    extraDirs.push(wingetLinks);
+  }
+
+  const wingetPackages = path.join(localAppData, 'Microsoft', 'WinGet', 'Packages');
+  if (fs.existsSync(wingetPackages)) {
+    try {
+      for (const pkg of fs.readdirSync(wingetPackages)) {
+        const pkgDir = path.join(wingetPackages, pkg);
+        if (/^yt-dlp\./i.test(pkg) && fs.existsSync(path.join(pkgDir, 'yt-dlp.exe'))) {
+          extraDirs.push(pkgDir);
+        } else if (/ffmpeg/i.test(pkg)) {
+          if (fs.existsSync(path.join(pkgDir, 'ffmpeg.exe'))) {
+            extraDirs.push(pkgDir);
+          } else {
+            for (const sub of fs.readdirSync(pkgDir)) {
+              const binDir = path.join(pkgDir, sub, 'bin');
+              if (fs.existsSync(path.join(binDir, 'ffmpeg.exe'))) {
+                extraDirs.push(binDir);
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore unreadable WinGet directories.
+    }
+  }
+
+  if (extraDirs.length > 0) {
+    const currentPath = process.env.PATH || process.env.Path || '';
+    const existingLower = new Set(
+      currentPath
+        .split(path.delimiter)
+        .map((p) => p.trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const toPrepend = extraDirs.filter((d) => !existingLower.has(d.toLowerCase()));
+    if (toPrepend.length > 0) {
+      process.env.PATH = `${toPrepend.join(path.delimiter)}${path.delimiter}${currentPath}`;
+    }
+  }
+}
+
+ensureCliToolsOnPath();
+
 const DATA_ROOT = process.env.SONIC_DATA_DIR
   ? path.resolve(process.env.SONIC_DATA_DIR)
   : __dirname;
@@ -376,6 +429,52 @@ async function initDb() {
 
   await cleanupMergedFeaturingArtists();
   await deduplicateAlbums();
+  await cleanupStaleVideoCache();
+}
+
+async function cleanupStaleVideoCache() {
+  const videoDir = path.join(UPLOADS_ROOT, 'video');
+  const rows = await all(
+    "SELECT id, video_url, video_youtube_id FROM tracks WHERE (video_url IS NOT NULL AND video_url != '') OR (video_youtube_id IS NOT NULL AND video_youtube_id != '')"
+  );
+
+  for (const row of rows) {
+    const rawUrl = String(row.video_url || '').split('?')[0].trim();
+    const isOldMultiRes = /_\d{3,4}p\.mp4$/i.test(rawUrl);
+    let fileValid = false;
+
+    if (rawUrl && !isOldMultiRes) {
+      const rel = rawUrl.replace(/^\/+/, '').replace(/^uploads[\\/]/, '');
+      const diskPath = path.join(UPLOADS_ROOT, rel);
+      try {
+        fileValid = fs.existsSync(diskPath) && fs.statSync(diskPath).size > 0;
+      } catch {
+        fileValid = false;
+      }
+    }
+
+    if (!fileValid) {
+      await run("UPDATE tracks SET video_url = '', video_youtube_id = '' WHERE id = ?", [
+        row.id,
+      ]);
+    }
+  }
+
+  if (fs.existsSync(videoDir)) {
+    try {
+      for (const name of fs.readdirSync(videoDir)) {
+        if (
+          /_\d{3,4}p\.mp4$/i.test(name) ||
+          name.endsWith('.part') ||
+          name.endsWith('.ytdl')
+        ) {
+          fs.unlinkSync(path.join(videoDir, name));
+        }
+      }
+    } catch {
+      // Ignore locked file errors during startup cleanup.
+    }
+  }
 }
 
 function closeDb() {

@@ -498,39 +498,38 @@ router.post('/tracks/:id/upgrade-full', async (req, res) => {
   }
 });
 
-const VALID_VIDEO_QUALITIES = new Set(['360', '480', '720', '1080']);
-
-function normalizeVideoQuality(raw) {
-  const clean = String(raw || '').replace(/p$/i, '').trim();
-  return VALID_VIDEO_QUALITIES.has(clean) ? clean : '720';
-}
-
-const MV_BOOST_TITLE_RE = /official\s*(music\s*video|m\/?v|video)/i;
-const MV_BOOST_CHANNEL_RE =
-  /vevo|official|smtown|jyp|hybe|yg|netflix|sony|universal|warner/i;
-const MV_PENALTY_RE =
-  /color\s*coded|lyrics|jaeguchi|-\s*topic|official\s*audio|audio\s*only|karaoke|instrumental|sped\s*up|slowed|nightcore|reaction|cover|1\s*hour/i;
-
 function cleanMvSearchTitle(rawTitle) {
   return String(rawTitle || '')
-    .replace(/[\[(]\s*(?:feat\.?|ft\.?|with|soundtrack|from\s+["']?[^)\]]+|original\s+motion\s+picture[^)\]]*|deluxe[^)\]]*|remaster[^)\]]*)[^)\]]*[\])]/gi, '')
+    .replace(
+      /[\[(]\s*(?:feat\.?|ft\.?|with|soundtrack|from\s+["']?[^)\]]+|original\s+motion\s+picture[^)\]]*|deluxe[^)\]]*|remaster[^)\]]*)[^)\]]*[\])]/gi,
+      ''
+    )
     .replace(/\s*-\s*(?:from\s+["']?.+|remastered.*)$/i, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-function cleanupPartialVideoFiles(trackId, quality) {
+function normalizeForTitleMatch(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function cleanupPartialVideoFiles(trackId) {
   if (!fs.existsSync(VIDEO_DIR)) return;
-  const prefix = `vid_${trackId}_${quality}p`;
+  const prefix = `vid_${trackId}`;
   try {
     for (const name of fs.readdirSync(VIDEO_DIR)) {
       if (!name.startsWith(prefix)) continue;
+      const suffix = name.slice(prefix.length);
+      if (suffix && !suffix.startsWith('.') && !suffix.startsWith('_')) continue;
       const fullPath = path.join(VIDEO_DIR, name);
       const isPartOrTemp =
         name.endsWith('.part') ||
         name.endsWith('.ytdl') ||
-        name.includes('.f') ||
-        !name.endsWith('.mp4');
+        name !== `vid_${trackId}.mp4`;
       let isZeroByte = false;
       try {
         isZeroByte = fs.statSync(fullPath).size === 0;
@@ -546,7 +545,22 @@ function cleanupPartialVideoFiles(trackId, quality) {
   }
 }
 
-async function resolveOfficialMvYoutubeId(track, force = false) {
+function removeAllCachedVideosForTrack(trackId) {
+  if (!fs.existsSync(VIDEO_DIR)) return;
+  const prefix = `vid_${trackId}`;
+  try {
+    for (const name of fs.readdirSync(VIDEO_DIR)) {
+      if (!name.startsWith(prefix)) continue;
+      const suffix = name.slice(prefix.length);
+      if (suffix && !suffix.startsWith('.') && !suffix.startsWith('_')) continue;
+      fs.unlinkSync(path.join(VIDEO_DIR, name));
+    }
+  } catch {
+    // Ignore locked file errors.
+  }
+}
+
+async function resolveCleanMvYoutubeId(track, force = false) {
   const existingLocked =
     !force &&
     typeof track.video_youtube_id === 'string' &&
@@ -557,9 +571,11 @@ async function resolveOfficialMvYoutubeId(track, force = false) {
     return existingLocked;
   }
 
-  // If user explicitly imported a non-Topic YouTube video from Discover, preserve its videoId unless forcing Official MV lookup
-  const ytImportMatch = String(track.file_url || '').match(/\/yt_([a-zA-Z0-9_-]{4,32})\.mp3$/);
-  if (!force && ytImportMatch && !/-\s*topic/i.test(String(track.artist_name || ''))) {
+  // Preserve direct non-Topic YouTube import ID unless user clicks Refresh MV (force=true)
+  const ytImportMatch = String(track.file_url || '').match(
+    /\/yt_([a-zA-Z0-9_-]{4,32})\.mp3$/
+  );
+  if (!force && ytImportMatch && !/-\s*topic$/i.test(String(track.artist_name || '').trim())) {
     const directId = ytImportMatch[1];
     await run('UPDATE tracks SET video_youtube_id = ? WHERE id = ?', [directId, track.id]);
     return directId;
@@ -570,7 +586,7 @@ async function resolveOfficialMvYoutubeId(track, force = false) {
     .split(/\b(?:feat|ft)\.?\b/i)[0]
     .trim();
   const cleanTitle = cleanMvSearchTitle(track.title || '') || String(track.title || '').trim();
-  const query = `${primaryArtist} ${cleanTitle} official music video`.trim();
+  const query = `${primaryArtist} ${cleanTitle} mv`.trim();
 
   const { stdout } = await execFileAsync(
     'yt-dlp',
@@ -578,7 +594,10 @@ async function resolveOfficialMvYoutubeId(track, force = false) {
     { timeout: 25000, maxBuffer: 10 * 1024 * 1024 }
   );
 
-  const candidates = [];
+  const normTrackTitle = normalizeForTitleMatch(cleanTitle);
+  const normPrimaryArtist = normalizeForTitleMatch(primaryArtist);
+  const nonTopicCandidates = [];
+
   for (const line of stdout.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
@@ -591,35 +610,57 @@ async function resolveOfficialMvYoutubeId(track, force = false) {
       if (dur > 0 && (dur < 20 || dur > 1200)) continue;
 
       const candTitle = String(entry.title || '');
-      const candChannel = String(entry.channel || entry.uploader || '');
-      const isTopic = /-\s*topic/i.test(candChannel);
+      const candChannel = String(entry.channel || entry.uploader || '').trim();
 
-      let score = 0;
-      if (MV_BOOST_TITLE_RE.test(candTitle)) score += 50;
-      if (MV_BOOST_CHANNEL_RE.test(candChannel)) score += 50;
-      if (MV_PENALTY_RE.test(candTitle) || MV_PENALTY_RE.test(candChannel)) {
-        score -= 100;
-      }
-      if (primaryArtist && candTitle.toLowerCase().includes(primaryArtist.toLowerCase())) {
-        score += 10;
-      }
-      if (primaryArtist && candChannel.toLowerCase().includes(primaryArtist.toLowerCase())) {
-        score += 15;
-      }
+      // 1. Discard - Topic channels and static Official Audio / Audio Only uploads
+      if (/-\s*topic$/i.test(candChannel)) continue;
+      if (/\b(official\s*audio|audio\s*only)\b/i.test(candTitle)) continue;
 
-      candidates.push({ videoId: vid, score, isTopic });
+      const normCandTitle = normalizeForTitleMatch(candTitle);
+      const normCandChannel = normalizeForTitleMatch(candChannel);
+      const matchesTitle = Boolean(
+        normTrackTitle && normCandTitle.includes(normTrackTitle)
+      );
+      const matchesArtist = Boolean(
+        !normPrimaryArtist ||
+          normCandTitle.includes(normPrimaryArtist) ||
+          normCandChannel.includes(normPrimaryArtist)
+      );
+      const isOfficialMv =
+        /\bofficial\s*(?:music\s*video|m\/?v|video)\b/i.test(candTitle) ||
+        /\bm\/?v\b/i.test(candTitle);
+
+      nonTopicCandidates.push({
+        videoId: vid,
+        matchesTitle,
+        matchesArtist,
+        isOfficialMv,
+      });
     } catch {
       // Skip malformed NDJSON lines.
     }
   }
 
-  if (candidates.length === 0) {
-    throw new Error('No matching official music video found');
+  if (nonTopicCandidates.length === 0) {
+    throw new Error('No matching music video found');
   }
 
-  candidates.sort((a, b) => b.score - a.score);
-  const bestNonTopic = candidates.find((c) => !c.isTopic);
-  const chosen = bestNonTopic || candidates[0];
+  // 2. Artist + Title Match Guard: prefer candidates matching BOTH artist and track title
+  const bothMatched = nonTopicCandidates.filter(
+    (c) => c.matchesTitle && c.matchesArtist
+  );
+  const titleMatched = nonTopicCandidates.filter((c) => c.matchesTitle);
+  let chosen = null;
+
+  if (bothMatched.length > 0) {
+    // 3. Among exact song+artist matches, pick Official MV if present; otherwise top matching video
+    chosen = bothMatched.find((c) => c.isOfficialMv) || bothMatched[0];
+  } else if (titleMatched.length > 0) {
+    chosen = titleMatched[0];
+  } else {
+    // 4. Fallback to first non-Topic result only when zero title-matching candidates exist
+    chosen = nonTopicCandidates[0];
+  }
 
   await run('UPDATE tracks SET video_youtube_id = ? WHERE id = ?', [
     chosen.videoId,
@@ -628,22 +669,7 @@ async function resolveOfficialMvYoutubeId(track, force = false) {
   return chosen.videoId;
 }
 
-function removeAllCachedVideosForTrack(trackId) {
-  if (!fs.existsSync(VIDEO_DIR)) return;
-  const prefix = `vid_${trackId}_`;
-  try {
-    for (const name of fs.readdirSync(VIDEO_DIR)) {
-      if (name.startsWith(prefix) || name === `vid_${trackId}.mp4`) {
-        fs.unlinkSync(path.join(VIDEO_DIR, name));
-      }
-    }
-  } catch {
-    // Ignore locked file errors.
-  }
-}
-
-async function performVideoFetch(track, quality = '720', force = false) {
-  const q = normalizeVideoQuality(quality);
+async function performVideoFetch(track, force = false) {
   fs.mkdirSync(VIDEO_DIR, { recursive: true });
 
   if (force) {
@@ -653,19 +679,22 @@ async function performVideoFetch(track, quality = '720', force = false) {
     ]);
   }
 
-  const videoYoutubeId = await resolveOfficialMvYoutubeId(track, force);
-  const outputMp4 = path.join(VIDEO_DIR, `vid_${track.id}_${q}p.mp4`);
-  const outputTemplate = path.join(VIDEO_DIR, `vid_${track.id}_${q}p.%(ext)s`);
-  const watchUrl = `https://www.youtube.com/watch?v=${videoYoutubeId}`;
+  const chosenVideoId = await resolveCleanMvYoutubeId(track, force);
+  const outputMp4 = path.join(VIDEO_DIR, `vid_${track.id}.mp4`);
+  const outputTemplate = path.join(VIDEO_DIR, `vid_${track.id}.%(ext)s`);
+  const watchUrl = `https://www.youtube.com/watch?v=${chosenVideoId}`;
 
-  cleanupPartialVideoFiles(track.id, q);
+  cleanupPartialVideoFiles(track.id);
 
+  let downloadedOk = false;
+
+  // Attempt 1: Standard 720p MP4 (no --extractor-args)
   try {
     await execFileAsync(
       'yt-dlp',
       [
         '-f',
-        `bv*[height<=${q}][ext=mp4]+ba[ext=m4a]/bv*[height<=${q}]+ba/b[height<=${q}]/b`,
+        'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[ext=mp4]',
         '--merge-output-format',
         'mp4',
         '--no-playlist',
@@ -676,33 +705,96 @@ async function performVideoFetch(track, quality = '720', force = false) {
       ],
       { timeout: 180000, maxBuffer: 10 * 1024 * 1024 }
     );
-  } catch (dlErr) {
-    cleanupPartialVideoFiles(track.id, q);
-    throw new Error(dlErr?.message || 'Video download failed');
+    if (fs.existsSync(outputMp4) && fs.statSync(outputMp4).size > 0) {
+      downloadedOk = true;
+    }
+  } catch (attempt1Err) {
+    console.warn(
+      `[Video Fetch Attempt 1 failed for track ${track.id}, trying progressive fallback]:`,
+      attempt1Err?.message || attempt1Err
+    );
   }
 
-  if (!fs.existsSync(outputMp4) || fs.statSync(outputMp4).size === 0) {
-    cleanupPartialVideoFiles(track.id, q);
-    throw new Error('Video download failed: valid MP4 output not found');
+  // Attempt 2: 403 Single-Stream Progressive Fallback
+  if (!downloadedOk) {
+    cleanupPartialVideoFiles(track.id);
+    try {
+      await execFileAsync(
+        'yt-dlp',
+        [
+          '-f',
+          'best[ext=mp4]/best',
+          '--merge-output-format',
+          'mp4',
+          '--no-playlist',
+          '--no-warnings',
+          '-o',
+          outputTemplate,
+          watchUrl,
+        ],
+        { timeout: 180000, maxBuffer: 10 * 1024 * 1024 }
+      );
+      if (fs.existsSync(outputMp4) && fs.statSync(outputMp4).size > 0) {
+        downloadedOk = true;
+      }
+    } catch (attempt2Err) {
+      console.warn(
+        `[Video Fetch Attempt 2 failed for track ${track.id}, trying TV client last-resort]:`,
+        attempt2Err?.message || attempt2Err
+      );
+    }
   }
 
-  const dbVideoUrl = `/uploads/video/vid_${track.id}_${q}p.mp4`;
+  // Attempt 3: Last-resort TV player client fallback on persistent HTTP 403
+  if (!downloadedOk) {
+    cleanupPartialVideoFiles(track.id);
+    try {
+      await execFileAsync(
+        'yt-dlp',
+        [
+          '--extractor-args',
+          'youtube:player_client=tv',
+          '-f',
+          'best[height<=720][ext=mp4]/best[ext=mp4]/best',
+          '--merge-output-format',
+          'mp4',
+          '--no-playlist',
+          '--no-warnings',
+          '-o',
+          outputTemplate,
+          watchUrl,
+        ],
+        { timeout: 180000, maxBuffer: 10 * 1024 * 1024 }
+      );
+      if (fs.existsSync(outputMp4) && fs.statSync(outputMp4).size > 0) {
+        downloadedOk = true;
+      }
+    } catch (attempt3Err) {
+      cleanupPartialVideoFiles(track.id);
+      throw new Error(attempt3Err?.message || 'Video download failed');
+    }
+  }
+
+  if (!downloadedOk || !fs.existsSync(outputMp4) || fs.statSync(outputMp4).size === 0) {
+    cleanupPartialVideoFiles(track.id);
+    throw new Error('Video download failed: MP4 output not found');
+  }
+
+  const dbVideoUrl = `/uploads/video/vid_${track.id}.mp4`;
   await run('UPDATE tracks SET video_url = ?, video_youtube_id = ? WHERE id = ?', [
     dbVideoUrl,
-    videoYoutubeId,
+    chosenVideoId,
     track.id,
   ]);
   return {
     video_url: force ? `${dbVideoUrl}?t=${Date.now()}` : dbVideoUrl,
-    quality: q,
-    video_youtube_id: videoYoutubeId,
+    video_youtube_id: chosenVideoId,
     cached: false,
   };
 }
 
 router.post('/tracks/:id/fetch-video', async (req, res) => {
   try {
-    const quality = normalizeVideoQuality(req.body?.quality || req.query?.quality);
     const force = Boolean(req.body?.force === true || req.query?.force === 'true');
     const track = await get(
       `SELECT t.id, t.title, t.file_url, t.video_url, t.video_youtube_id,
@@ -716,11 +808,10 @@ router.post('/tracks/:id/fetch-video', async (req, res) => {
       return res.status(404).json({ error: 'Track not found' });
     }
 
-    const expectedFileName = `vid_${track.id}_${quality}p.mp4`;
+    const expectedFileName = `vid_${track.id}.mp4`;
     const expectedDiskPath = path.join(VIDEO_DIR, expectedFileName);
     if (
       !force &&
-      track.video_youtube_id &&
       fs.existsSync(expectedDiskPath) &&
       fs.statSync(expectedDiskPath).size > 0
     ) {
@@ -730,16 +821,15 @@ router.post('/tracks/:id/fetch-video', async (req, res) => {
       }
       return res.json({
         video_url: videoUrl,
-        quality,
-        video_youtube_id: track.video_youtube_id,
+        video_youtube_id: track.video_youtube_id || '',
         cached: true,
       });
     }
 
-    const lockKey = `${track.id}:${quality}:${force ? 'force' : 'normal'}`;
+    const lockKey = `${track.id}:${force ? 'force' : 'normal'}`;
     let promise = inFlightVideos.get(lockKey);
     if (!promise) {
-      promise = performVideoFetch(track, quality, force).finally(() => {
+      promise = performVideoFetch(track, force).finally(() => {
         inFlightVideos.delete(lockKey);
       });
       inFlightVideos.set(lockKey, promise);

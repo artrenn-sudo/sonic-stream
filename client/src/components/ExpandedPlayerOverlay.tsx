@@ -78,7 +78,6 @@ export function ExpandedPlayerOverlay({
     mediaMode,
     videoLoading,
     videoError,
-    videoQuality,
     volume,
     isMuted,
     playbackRate,
@@ -87,7 +86,6 @@ export function ExpandedPlayerOverlay({
     setExpandedOpen,
     setQueueOpen,
     switchMediaMode,
-    changeVideoQuality,
     refreshOfficialVideo,
     retryVideoFetch,
     clearVideoError,
@@ -115,7 +113,6 @@ export function ExpandedPlayerOverlay({
   const [videoLyricsOffset, setVideoLyricsOffset] = useState<number>(0);
   const [videoControlsVisible, setVideoControlsVisible] = useState(true);
   const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
-  const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
   const [hudBadge, setHudBadge] = useState<string | null>(null);
 
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
@@ -135,7 +132,7 @@ export function ExpandedPlayerOverlay({
     if (hideControlsTimerRef.current) {
       window.clearTimeout(hideControlsTimerRef.current);
     }
-    if (isVideoFullscreen && isPlaying && !speedMenuOpen && !qualityMenuOpen) {
+    if (isVideoFullscreen && isPlaying && !speedMenuOpen) {
       hideControlsTimerRef.current = window.setTimeout(() => {
         setVideoControlsVisible(false);
       }, 2500);
@@ -150,7 +147,7 @@ export function ExpandedPlayerOverlay({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isVideoFullscreen, isPlaying, speedMenuOpen, qualityMenuOpen]);
+  }, [isVideoFullscreen, isPlaying, speedMenuOpen]);
 
   useEffect(() => {
     if (!isExpandedOpen || mediaMode !== 'video') return;
@@ -564,7 +561,7 @@ export function ExpandedPlayerOverlay({
                           onClick={togglePlay}
                           onError={() =>
                             reportVideoPlaybackError(
-                              'Video stream encountered a playback error. Try Retry or another resolution.'
+                              'Video stream encountered a playback error. Try Retry or Refresh MV.'
                             )
                           }
                           className="w-full h-full object-contain cursor-pointer"
@@ -577,7 +574,7 @@ export function ExpandedPlayerOverlay({
                               style={{ color: 'var(--accent-color)' }}
                             />
                             <span className="text-xs font-semibold text-white">
-                              Switching to {videoQuality}p...
+                              Refreshing Music Video...
                             </span>
                           </div>
                         )}
@@ -688,16 +685,13 @@ export function ExpandedPlayerOverlay({
                               </div>
                             </div>
 
-                            {/* Right: Speed, Resolution, Inline Lyrics, Fullscreen */}
+                            {/* Right: Speed, Refresh MV, Inline Lyrics, Fullscreen */}
                             <div className="flex items-center gap-1.5 relative">
                               {/* Speed Selector */}
                               <div className="relative">
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setSpeedMenuOpen((prev) => !prev);
-                                    setQualityMenuOpen(false);
-                                  }}
+                                  onClick={() => setSpeedMenuOpen((prev) => !prev)}
                                   className="h-7 px-2.5 rounded-md bg-black/60 hover:bg-black/85 text-white text-[11px] font-mono font-bold cursor-pointer"
                                 >
                                   {playbackRate}x
@@ -719,43 +713,6 @@ export function ExpandedPlayerOverlay({
                                         }`}
                                       >
                                         {rate}x
-                                      </button>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-
-                              {/* Quality Selector */}
-                              <div className="relative">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setQualityMenuOpen((prev) => !prev);
-                                    setSpeedMenuOpen(false);
-                                  }}
-                                  className="h-7 px-2.5 rounded-md bg-black/60 hover:bg-black/85 text-white text-[11px] font-mono font-bold cursor-pointer"
-                                >
-                                  {videoQuality}p
-                                </button>
-                                {qualityMenuOpen && (
-                                  <div className="absolute bottom-9 right-0 bg-[#181818] border border-white/10 rounded-lg shadow-2xl p-1 min-w-[80px] z-30">
-                                    {(['1080', '720', '480', '360'] as const).map((q) => (
-                                      <button
-                                        key={q}
-                                        type="button"
-                                        onClick={() => {
-                                          setQualityMenuOpen(false);
-                                          if (q !== videoQuality) {
-                                            changeVideoQuality(q);
-                                          }
-                                        }}
-                                        className={`w-full text-left px-2.5 py-1 rounded text-xs font-mono cursor-pointer ${
-                                          videoQuality === q
-                                            ? 'bg-white/15 text-[#1DB954] font-bold'
-                                            : 'text-neutral-200 hover:bg-white/10'
-                                        }`}
-                                      >
-                                        {q}p
                                       </button>
                                     ))}
                                   </div>

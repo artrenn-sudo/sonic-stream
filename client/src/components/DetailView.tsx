@@ -325,6 +325,17 @@ export function DetailView({
     return tracks.every((t) => isTrackReadyOnDisk(t));
   }, [route.type, tracks]);
 
+  const displayedTracks = useMemo(() => {
+    const q = playlistFilterQuery.trim().toLowerCase();
+    if (!q || route.type !== 'playlist') return tracks;
+    return tracks.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        (t.artist_name || '').toLowerCase().includes(q) ||
+        (t.album_title || '').toLowerCase().includes(q)
+    );
+  }, [tracks, playlistFilterQuery, route.type]);
+
   const handleDownloadCollection = async () => {
     if (
       (route.type !== 'album' && route.type !== 'playlist') ||
@@ -721,17 +732,6 @@ export function DetailView({
       p.id !== playlist?.id &&
       p.title.toLowerCase().includes(otherPlaylistFilter.trim().toLowerCase())
   );
-
-  const displayedTracks = useMemo(() => {
-    const q = playlistFilterQuery.trim().toLowerCase();
-    if (!q || route.type !== 'playlist') return tracks;
-    return tracks.filter(
-      (t) =>
-        t.title.toLowerCase().includes(q) ||
-        (t.artist_name || '').toLowerCase().includes(q) ||
-        (t.album_title || '').toLowerCase().includes(q)
-    );
-  }, [tracks, playlistFilterQuery, route.type]);
 
   return (
     <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar">

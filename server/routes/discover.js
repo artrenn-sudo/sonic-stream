@@ -46,14 +46,12 @@ router.get('/search', async (req, res) => {
     return res.status(400).json({ error: 'Search query q is required' });
   }
 
-  const limit = Math.max(1, Math.min(20, Number(req.query.limit) || 8));
-  const hasSearchQualifier = /\b(mv|live|audio|remix)\b/i.test(q);
-  const effectiveQuery = hasSearchQualifier ? q : `${q} audio`;
+  const limit = Math.max(1, Math.min(25, Number(req.query.limit) || 15));
 
   try {
     const { stdout } = await execFileAsync(
       'yt-dlp',
-      ['--flat-playlist', '--dump-json', '--no-warnings', `ytsearch${limit}:${effectiveQuery}`],
+      ['--flat-playlist', '--dump-json', '--no-warnings', `ytsearch${limit}:${q}`],
       { timeout: 25000, maxBuffer: 10 * 1024 * 1024 }
     );
 
@@ -68,9 +66,14 @@ router.get('/search', async (req, res) => {
         if (!videoId) continue;
 
         const durationNum = Number(entry.duration);
-        if (!durationNum || durationNum < 30 || durationNum > 600) {
-          continue;
-        }
+        const safeDuration = Number.isFinite(durationNum) && durationNum > 0
+          ? Math.round(durationNum)
+          : 0;
+        const viewCountNum = Number(entry.view_count);
+        const safeViewCount = Number.isFinite(viewCountNum) && viewCountNum >= 0
+          ? Math.round(viewCountNum)
+          : 0;
+        const channelName = entry.channel || entry.uploader || 'YouTube';
 
         const thumbnail =
           entry.thumbnail ||
@@ -81,8 +84,10 @@ router.get('/search', async (req, res) => {
         results.push({
           videoId,
           title: entry.title || 'Untitled Video',
-          artist: entry.uploader || entry.channel || 'YouTube',
-          duration_sec: Math.round(durationNum),
+          artist: channelName,
+          channel: channelName,
+          duration_sec: safeDuration,
+          view_count: safeViewCount,
           thumbnail: thumbnail || '',
           url: entry.url || `https://www.youtube.com/watch?v=${videoId}`,
         });

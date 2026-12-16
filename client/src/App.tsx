@@ -87,6 +87,8 @@ export function App() {
     stopAndDismiss,
     seek,
     currentTime,
+    volume,
+    setVolume,
     toggleMute,
     playNextInQueue,
     addToQueue,
@@ -285,6 +287,12 @@ export function App() {
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         seek(currentTime + 5);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setVolume(Math.min(1, Math.round((volume + 0.05) * 100) / 100));
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setVolume(Math.max(0, Math.round((volume - 0.05) * 100) / 100));
       } else if (e.key.toLowerCase() === 'm') {
         e.preventDefault();
         toggleMute();
@@ -293,7 +301,7 @@ export function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [togglePlay, seek, currentTime, toggleMute]);
+  }, [togglePlay, seek, currentTime, volume, setVolume, toggleMute]);
 
   // System tray Play/Pause, close behavior sync, and pause-before-quit IPC listeners
   useEffect(() => {
@@ -600,7 +608,8 @@ export function App() {
             onOpenTasteModal={() => setTasteModalOpen(true)}
           />
         ) : currentView.type === 'spotify-artist' ||
-          currentView.type === 'spotify-album' ? (
+          currentView.type === 'spotify-album' ||
+          currentView.type === 'spotify-playlist' ? (
           <SpotifyDetailView
             route={currentView}
             onNavigate={navigateTo}

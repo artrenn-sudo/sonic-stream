@@ -156,6 +156,7 @@ interface PlayerContextValue {
   mediaMode: MediaMode;
   videoLoading: boolean;
   videoError: string | null;
+  videoQuality: '360' | '480' | '720' | '1080';
   loadingSpotifyId: string | null;
   recentlyPlayed: Track[];
   userQueue: Track[];
@@ -189,6 +190,7 @@ interface PlayerContextValue {
   setMixingEnabled: (enabled: boolean) => void;
   dismissPreviewNotice: () => void;
   switchMediaMode: (mode: MediaMode) => void;
+  changeVideoQuality: (quality: '360' | '480' | '720' | '1080') => void;
   registerVideoElement: (el: HTMLVideoElement | null) => void;
   playNextInQueue: (track: Track) => void;
   addToQueue: (track: Track) => void;
@@ -275,6 +277,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [mediaMode, setMediaModeState] = useState<MediaMode>('audio');
   const [videoLoading, setVideoLoading] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
+  const [videoQuality, setVideoQuality] = useState<'360' | '480' | '720' | '1080'>('720');
   const [loadingSpotifyId, setLoadingSpotifyId] = useState<string | null>(null);
   const [recentlyPlayed, setRecentlyPlayed] = useState<Track[]>([]);
 
@@ -1414,7 +1417,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setVideoLoading(true);
       const requestTrackId = active.id;
       api
-        .fetchTrackVideo(requestTrackId)
+        .fetchTrackVideo(requestTrackId, videoQuality)
         .then(({ video_url }) => {
           setCurrentTrack((prev) =>
             prev && prev.id === requestTrackId ? { ...prev, video_url } : prev
@@ -1448,7 +1451,52 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           setVideoLoading(false);
         });
     },
-    [ensureAudioGraph, getActiveAudio, pauseAllAudioDecks]
+    [ensureAudioGraph, getActiveAudio, pauseAllAudioDecks, videoQuality]
+  );
+
+  const changeVideoQuality = useCallback(
+    (quality: '360' | '480' | '720' | '1080') => {
+      const active = stateRef.current.currentTrack;
+      if (!active || active.id <= 0) return;
+
+      const vid = videoElRef.current;
+      const capturedTime =
+        vid && Number.isFinite(vid.currentTime)
+          ? vid.currentTime
+          : stateRef.current.currentTime;
+      const capturedWasPlaying = vid ? !vid.paused && !vid.ended : stateRef.current.isPlaying;
+
+      setVideoQuality(quality);
+      setVideoError(null);
+      setVideoLoading(true);
+      videoSyncStateRef.current = {
+        time: capturedTime,
+        wasPlaying: capturedWasPlaying,
+        applied: false,
+      };
+
+      const requestTrackId = active.id;
+      api
+        .fetchTrackVideo(requestTrackId, quality)
+        .then(({ video_url }) => {
+          setCurrentTrack((prev) =>
+            prev && prev.id === requestTrackId ? { ...prev, video_url } : prev
+          );
+          setUserQueue((prev) =>
+            prev.map((t) => (t.id === requestTrackId ? { ...t, video_url } : t))
+          );
+          setContextQueue((prev) =>
+            prev.map((t) => (t.id === requestTrackId ? { ...t, video_url } : t))
+          );
+        })
+        .catch((err: unknown) => {
+          setVideoError(err instanceof Error ? err.message : 'Unable to switch resolution');
+        })
+        .finally(() => {
+          setVideoLoading(false);
+        });
+    },
+    []
   );
 
   const registerVideoElement = useCallback(
@@ -1847,6 +1895,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         mediaMode,
         videoLoading,
         videoError,
+        videoQuality,
         loadingSpotifyId,
         recentlyPlayed,
         userQueue,
@@ -1876,6 +1925,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setMixingEnabled,
         dismissPreviewNotice,
         switchMediaMode,
+        changeVideoQuality,
         registerVideoElement,
         playNextInQueue,
         addToQueue,

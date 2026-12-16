@@ -17,6 +17,7 @@ const {
   getPersonalizedHomeFeed,
   getSpotifyAlbumDetail,
   getSpotifyArtistProfile,
+  getSpotifyPlaylistDetail,
   getSpotifyRecommendations,
   searchSpotify,
 } = require('../services/spotify');
@@ -79,6 +80,8 @@ router.get('/home-feed', optionalAuth, async (req, res) => {
       topHits: [],
       recommendedMixes: [],
       popularArtists: [],
+      globalTopHits: [],
+      communityPlaylists: [],
     });
   }
 });
@@ -222,14 +225,27 @@ router.get('/status', (_req, res) => {
 router.get('/search', async (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   if (!q) {
-    return res.json({ configured: getCredentials().configured, artists: [], albums: [], tracks: [] });
+    return res.json({
+      configured: getCredentials().configured,
+      artists: [],
+      albums: [],
+      tracks: [],
+      playlists: [],
+    });
   }
   try {
     const data = await searchSpotify(q, Number(req.query.limit) || 8);
     return res.json(data);
   } catch (err) {
     console.error('Spotify search error:', err.message);
-    return res.json({ configured: false, artists: [], albums: [], tracks: [], error: err.message });
+    return res.json({
+      configured: false,
+      artists: [],
+      albums: [],
+      tracks: [],
+      playlists: [],
+      error: err.message,
+    });
   }
 });
 
@@ -242,7 +258,7 @@ function isLocalAudioOnDisk(fileUrl) {
 async function annotateSpotifyTracksCacheStatus(spTracks) {
   if (!Array.isArray(spTracks) || spTracks.length === 0) return [];
   const cachedRows = await all(
-    `SELECT t.id, t.title, t.file_url, t.spotify_id, ar.name AS artist_name
+    `SELECT t.id, t.title, t.file_url, t.spotify_id, t.play_count, ar.name AS artist_name
      FROM tracks t
      LEFT JOIN artists ar ON ar.id = t.artist_id
      WHERE t.is_preview = 0 AND t.file_url != ''`
@@ -279,9 +295,10 @@ async function annotateSpotifyTracksCacheStatus(spTracks) {
         is_cached: true,
         local_track_id: hit.id,
         file_url: hit.file_url,
+        play_count: Number(hit.play_count) || 0,
       };
     }
-    return { ...tr, is_cached: false };
+    return { ...tr, is_cached: false, play_count: 0 };
   });
 }
 
@@ -314,6 +331,22 @@ router.get('/albums/:spotifyId', async (req, res) => {
     }
     console.error('Spotify album error:', err.message);
     return res.status(500).json({ error: 'Failed to load Spotify album' });
+  }
+});
+
+router.get('/playlists/:spotifyId', async (req, res) => {
+  try {
+    const data = await getSpotifyPlaylistDetail(req.params.spotifyId);
+    const tracks = await annotateSpotifyTracksCacheStatus(data.tracks);
+    return res.json({ ...data, tracks });
+  } catch (err) {
+    if (err.message === 'SPOTIFY_NOT_CONFIGURED') {
+      return res.status(503).json({
+        error: 'Spotify credentials are not configured in server/.env',
+      });
+    }
+    console.error('Spotify playlist error:', err.message);
+    return res.status(500).json({ error: 'Failed to load Spotify playlist' });
   }
 });
 

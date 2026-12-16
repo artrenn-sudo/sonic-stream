@@ -8,14 +8,17 @@ import {
   Loader2,
   Play,
   Shuffle,
+  SlidersVertical,
+  Sparkles,
 } from 'lucide-react';
 import { api } from '../api/client';
-import { usePlayer } from '../context/PlayerContext';
+import { buildTransitionPairKey, usePlayer } from '../context/PlayerContext';
 import type {
   RouteView,
   SpotifyAlbumDetailResponse,
   SpotifyAlbumItem,
   SpotifyArtistDetailResponse,
+  SpotifyPlaylistDetailResponse,
   SpotifyTrackItem,
   Track,
 } from '../types/music';
@@ -26,7 +29,10 @@ import {
 import { ClickableArtists } from './ClickableArtists';
 
 interface SpotifyDetailViewProps {
-  route: Extract<RouteView, { type: 'spotify-artist' | 'spotify-album' }>;
+  route: Extract<
+    RouteView,
+    { type: 'spotify-artist' | 'spotify-album' | 'spotify-playlist' }
+  >;
   onNavigate: (view: RouteView) => void;
   onPlayTrack: (track: Track, contextList?: Track[], contextLabel?: string) => void;
   onLibraryChanged: () => void;
@@ -60,7 +66,8 @@ function toContextTrack(
     duration_sec: item.duration_sec,
     genre: 'Spotify',
     lyrics: '',
-    play_count: 0,
+    play_count: Number(item.play_count) || 0,
+    popularity: Number(item.popularity) || 0,
     is_preview: 0,
     spotify_id: item.spotify_id,
     artist_name: item.artist_name,
@@ -85,11 +92,18 @@ export function SpotifyDetailView({
     toggleShuffle,
     loadingSpotifyId,
     syncCachedTrack,
+    isMixingEnabled,
+    setMixingEnabled,
+    getTransitionForPair,
+    setEditingTransition,
   } = usePlayer();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [artistData, setArtistData] = useState<SpotifyArtistDetailResponse | null>(null);
   const [albumData, setAlbumData] = useState<SpotifyAlbumDetailResponse | null>(null);
+  const [playlistData, setPlaylistData] = useState<SpotifyPlaylistDetailResponse | null>(
+    null
+  );
   const [loadingTrackId, setLoadingTrackId] = useState<string | null>(null);
 
   const [cachedSpotifyIds, setCachedSpotifyIds] = useState<Set<string>>(new Set());
@@ -106,6 +120,7 @@ export function SpotifyDetailView({
     setError(null);
     setArtistData(null);
     setAlbumData(null);
+    setPlaylistData(null);
     setAlbumDownloading(false);
     setDownloadProgress(null);
     setResolvedTracksMap(new Map());
@@ -125,6 +140,26 @@ export function SpotifyDetailView({
         .catch((err: unknown) => {
           if (active) {
             setError(err instanceof Error ? err.message : 'Failed to load Spotify artist');
+          }
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    } else if (route.type === 'spotify-playlist') {
+      api
+        .getSpotifyPlaylist(route.spotifyId)
+        .then((res) => {
+          if (!active) return;
+          setPlaylistData(res);
+          const initialCached = new Set<string>();
+          for (const t of res.tracks) {
+            if (t.is_cached) initialCached.add(t.spotify_id);
+          }
+          setCachedSpotifyIds(initialCached);
+        })
+        .catch((err: unknown) => {
+          if (active) {
+            setError(err instanceof Error ? err.message : 'Failed to load Spotify playlist');
           }
         })
         .finally(() => {
@@ -195,23 +230,55 @@ export function SpotifyDetailView({
     }
   };
 
-  const allAlbumCached = useMemo(() => {
-    if (!albumData || albumData.tracks.length === 0) return false;
-    return albumData.tracks.every(
+  const activeCollection = useMemo(() => {
+    if (route.type === 'spotify-album' && albumData) {
+      return {
+        kind: 'album' as const,
+        title: albumData.album.title,
+        coverUrl: albumData.album.cover_url,
+        badge: albumData.album.release_label || 'Album',
+        artistName: albumData.album.artist_name,
+        artistSpotifyId: albumData.album.artist_spotify_id,
+        releaseYear: albumData.album.release_year,
+        description: '',
+        fallbackAlbum: albumData.album,
+        tracks: albumData.tracks,
+      };
+    }
+    if (route.type === 'spotify-playlist' && playlistData) {
+      return {
+        kind: 'playlist' as const,
+        title: playlistData.playlist.title,
+        coverUrl: playlistData.playlist.cover_url,
+        badge: 'Public Playlist',
+        artistName: playlistData.playlist.owner_name,
+        artistSpotifyId: '',
+        releaseYear: null,
+        description: playlistData.playlist.description || '',
+        fallbackAlbum: undefined,
+        tracks: playlistData.tracks,
+      };
+    }
+    return null;
+  }, [route.type, albumData, playlistData]);
+
+  const allCollectionCached = useMemo(() => {
+    if (!activeCollection || activeCollection.tracks.length === 0) return false;
+    return activeCollection.tracks.every(
       (t) => t.is_cached || cachedSpotifyIds.has(t.spotify_id)
     );
-  }, [albumData, cachedSpotifyIds]);
+  }, [activeCollection, cachedSpotifyIds]);
 
-  const handleDownloadEntireAlbum = async () => {
-    if (!albumData || albumDownloading || allAlbumCached) return;
-    const uncached = albumData.tracks.filter(
+  const handleDownloadEntireCollection = async () => {
+    if (!activeCollection || albumDownloading || allCollectionCached) return;
+    const uncached = activeCollection.tracks.filter(
       (t) => !t.is_cached && !cachedSpotifyIds.has(t.spotify_id)
     );
     if (uncached.length === 0) return;
 
     setAlbumDownloading(true);
-    let completed = albumData.tracks.length - uncached.length;
-    setDownloadProgress({ done: completed, total: albumData.tracks.length });
+    let completed = activeCollection.tracks.length - uncached.length;
+    setDownloadProgress({ done: completed, total: activeCollection.tracks.length });
 
     let cursor = 0;
     const concurrency = 2;
@@ -223,8 +290,8 @@ export function SpotifyDetailView({
         try {
           const { track } = await api.playSpotifyTrack({
             ...current,
-            cover_url: current.cover_url || albumData.album.cover_url || '',
-            album_title: current.album_title || albumData.album.title,
+            cover_url: current.cover_url || activeCollection.coverUrl || '',
+            album_title: current.album_title || activeCollection.title,
           });
           setCachedSpotifyIds((prev) => {
             const next = new Set(prev);
@@ -242,8 +309,8 @@ export function SpotifyDetailView({
         } finally {
           completed += 1;
           setDownloadProgress({
-            done: Math.min(completed, albumData.tracks.length),
-            total: albumData.tracks.length,
+            done: Math.min(completed, activeCollection.tracks.length),
+            total: activeCollection.tracks.length,
           });
         }
       }
@@ -256,7 +323,7 @@ export function SpotifyDetailView({
     setAlbumDownloading(false);
     setDownloadProgress(null);
     onLibraryChanged();
-    onShowToast(`Downloaded "${albumData.album.title}" for gapless playback`);
+    onShowToast(`Downloaded "${activeCollection.title}" for gapless playback`);
   };
 
   if (loading) {
@@ -332,6 +399,7 @@ export function SpotifyDetailView({
           releaseCount={artist.release_count}
           debutYear={artist.debut_year}
           followers={artist.followers}
+          monthlyListeners={artist.monthly_listeners}
           genres={artist.genres}
           spotifyArtistId={artist.spotify_id}
           tracks={mappedTopTracks}
@@ -357,19 +425,37 @@ export function SpotifyDetailView({
     );
   }
 
-  if (route.type === 'spotify-album' && albumData) {
-    const { album, tracks } = albumData;
+  if (activeCollection) {
+    const {
+      kind,
+      title,
+      coverUrl,
+      badge,
+      artistName,
+      artistSpotifyId,
+      releaseYear,
+      description,
+      fallbackAlbum,
+      tracks,
+    } = activeCollection;
     const firstTrack = tracks[0];
+    const mappedContextTracks = tracks.map((tr, idx) =>
+      toContextTrack(tr, idx, fallbackAlbum, resolvedTracksMap, cachedSpotifyIds)
+    );
+    const estimateBpm = (tr: Track) => 92 + ((Math.abs(tr.id || 0) * 17 + tr.title.length * 7) % 44);
+    const gridCols = isMixingEnabled
+      ? 'grid-cols-[28px_1fr_56px_76px]'
+      : 'grid-cols-[28px_1fr_76px]';
 
     return (
-      <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar">
+      <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar relative">
         <div className="px-6 pt-8 pb-6 bg-gradient-to-b from-[#1e3264]/45 via-[#121212]/75 to-transparent">
           <div className="flex flex-col sm:flex-row items-start sm:items-end gap-6">
             <div className="w-44 h-44 rounded-md overflow-hidden bg-[#282828] shadow-[0_8px_24px_rgba(0,0,0,0.5)] shrink-0 flex items-center justify-center">
-              {album.cover_url ? (
+              {coverUrl ? (
                 <img
-                  src={album.cover_url}
-                  alt={album.title}
+                  src={coverUrl}
+                  alt={title}
                   className="w-full h-full object-cover"
                 />
               ) : (
@@ -379,19 +465,28 @@ export function SpotifyDetailView({
 
             <div className="min-w-0 flex-1 space-y-2">
               <p className="text-xs font-bold uppercase tracking-wider text-neutral-300">
-                Album
+                {badge}
               </p>
               <h1 className="text-2xl sm:text-4xl font-black text-white tracking-tight">
-                {album.title}
+                {title}
               </h1>
+              {description && (
+                <p className="text-xs text-neutral-300 line-clamp-2 max-w-2xl">
+                  {description}
+                </p>
+              )}
               <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-300 pt-1">
-                <ClickableArtists
-                  artistText={album.artist_name}
-                  artistSpotifyId={album.artist_spotify_id}
-                  onNavigate={onNavigate}
-                  className="font-bold text-white"
-                />
-                {album.release_year && <span>• {album.release_year}</span>}
+                {kind === 'album' ? (
+                  <ClickableArtists
+                    artistText={artistName}
+                    artistSpotifyId={artistSpotifyId}
+                    onNavigate={onNavigate}
+                    className="font-bold text-white"
+                  />
+                ) : (
+                  <span className="font-bold text-white">{artistName}</span>
+                )}
+                {releaseYear && <span>• {releaseYear}</span>}
                 <span>• {tracks.length} songs</span>
               </div>
             </div>
@@ -403,10 +498,12 @@ export function SpotifyDetailView({
                 type="button"
                 disabled={Boolean(loadingTrackId)}
                 onClick={() =>
-                  handlePlaySpotifyItem(firstTrack, tracks, album.title, album)
+                  handlePlaySpotifyItem(firstTrack, tracks, title, fallbackAlbum)
                 }
-                title="Play Album"
-                className="w-12 h-12 rounded-full text-black flex items-center justify-center shadow-xl hover:scale-105 disabled:opacity-60 transition-transform cursor-pointer"
+                title={`Play ${kind === 'album' ? 'Album' : 'Playlist'}`}
+                className={`w-12 h-12 rounded-full text-black flex items-center justify-center shadow-xl hover:scale-105 disabled:opacity-60 transition-all cursor-pointer ${
+                  isMixingEnabled ? 'ring-2 ring-[#1DB954] ring-offset-2 ring-offset-[#121212]' : ''
+                }`}
                 style={{ backgroundColor: 'var(--accent-color)' }}
               >
                 {loadingTrackId === firstTrack.spotify_id ? (
@@ -427,18 +524,41 @@ export function SpotifyDetailView({
                 <Shuffle className="w-4 h-4" />
               </button>
 
-              {/* Download Entire Album Button */}
+              <div className="flex flex-col items-center">
+                <button
+                  type="button"
+                  onClick={() => setMixingEnabled(!isMixingEnabled)}
+                  title={
+                    isMixingEnabled
+                      ? 'Turn off Dual-Deck Mixing'
+                      : 'Turn on Dual-Deck Mixing (5s Blend)'
+                  }
+                  className={`px-3.5 h-8 rounded-full border flex items-center gap-1.5 text-xs font-bold transition-all cursor-pointer ${
+                    isMixingEnabled
+                      ? 'bg-[#1DB954]/15 border-[#1DB954]/50 text-[#1DB954]'
+                      : 'bg-white/10 border-transparent text-white hover:bg-white/20'
+                  }`}
+                >
+                  <SlidersVertical className="w-3.5 h-3.5" />
+                  <span>Mix</span>
+                </button>
+                {isMixingEnabled && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#1DB954] mt-1 shadow-[0_0_8px_#1DB954]" />
+                )}
+              </div>
+
+              {/* Download Entire Collection Button */}
               <button
                 type="button"
-                disabled={albumDownloading || allAlbumCached}
-                onClick={handleDownloadEntireAlbum}
+                disabled={albumDownloading || allCollectionCached}
+                onClick={handleDownloadEntireCollection}
                 title={
-                  allAlbumCached
-                    ? 'Album downloaded for offline/gapless playback'
-                    : 'Download entire album'
+                  allCollectionCached
+                    ? 'Downloaded for offline/gapless playback'
+                    : `Download entire ${kind}`
                 }
                 className={`h-9 px-3.5 rounded-full flex items-center gap-1.5 text-xs font-bold transition-all cursor-pointer ${
-                  allAlbumCached
+                  allCollectionCached
                     ? 'bg-[#1DB954]/15 text-[#1DB954]'
                     : albumDownloading
                       ? 'bg-white/15 text-white'
@@ -452,7 +572,7 @@ export function SpotifyDetailView({
                       Downloading {downloadProgress.done}/{downloadProgress.total}...
                     </span>
                   </>
-                ) : allAlbumCached ? (
+                ) : allCollectionCached ? (
                   <>
                     <CheckCircle2 className="w-4 h-4 text-[#1DB954]" />
                     <span>Downloaded</span>
@@ -460,7 +580,7 @@ export function SpotifyDetailView({
                 ) : (
                   <>
                     <ArrowDownCircle className="w-4 h-4" />
-                    <span>Download Album</span>
+                    <span>{kind === 'album' ? 'Download Album' : 'Download All'}</span>
                   </>
                 )}
               </button>
@@ -469,9 +589,12 @@ export function SpotifyDetailView({
         </div>
 
         <div className="px-6 pb-8">
-          <div className="grid grid-cols-[28px_1fr_56px] gap-3 px-3 py-2 border-b border-white/10 text-[11px] font-semibold uppercase tracking-wider text-neutral-400 mb-2">
+          <div
+            className={`grid ${gridCols} gap-3 px-3 py-2 border-b border-white/10 text-[11px] font-semibold uppercase tracking-wider text-neutral-400 mb-2`}
+          >
             <span className="text-center">#</span>
             <span>Title</span>
+            {isMixingEnabled && <span className="text-right">BPM</span>}
             <span className="flex justify-end">
               <Clock className="w-3.5 h-3.5" />
             </span>
@@ -490,63 +613,124 @@ export function SpotifyDetailView({
                   (currentTrack?.artist_name || '').toLowerCase() ===
                     item.artist_name.toLowerCase());
 
-              return (
-                <div
-                  key={item.spotify_id}
-                  onClick={() =>
-                    handlePlaySpotifyItem(item, tracks, album.title, album)
-                  }
-                  className="grid grid-cols-[28px_1fr_56px] gap-3 items-center px-3 py-2.5 rounded-md hover:bg-white/[0.08] group cursor-pointer transition-colors"
-                >
-                  <div className="text-center text-xs font-mono text-neutral-400">
-                    {isRowLoading ? (
-                      <Loader2
-                        className="w-4 h-4 animate-spin mx-auto"
-                        style={{ color: 'var(--accent-color)' }}
-                      />
-                    ) : isActive && isPlaying ? (
-                      <AudioLines
-                        className="w-4 h-4 animate-pulse mx-auto"
-                        style={{ color: 'var(--accent-color)' }}
-                      />
-                    ) : (
-                      <>
-                        <span className="group-hover:hidden">{idx + 1}</span>
-                        <Play className="w-3.5 h-3.5 text-white fill-white hidden group-hover:block mx-auto" />
-                      </>
-                    )}
-                  </div>
+              const curMapped = mappedContextTracks[idx];
+              const nextMapped =
+                idx < mappedContextTracks.length - 1 ? mappedContextTracks[idx + 1] : null;
+              const pairTransition =
+                isMixingEnabled && curMapped && nextMapped
+                  ? getTransitionForPair(curMapped, nextMapped)
+                  : null;
 
-                  <div className="min-w-0">
-                    <p
-                      className="text-sm font-semibold truncate"
-                      style={{ color: isActive ? 'var(--accent-color)' : '#ffffff' }}
-                    >
-                      {item.title}
-                    </p>
-                    <div className="flex items-center gap-1.5 text-xs text-neutral-400 truncate">
-                      {isCached && (
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#1DB954] shrink-0" />
+              return (
+                <div key={`${item.spotify_id}-${idx}`}>
+                  <div
+                    onClick={() =>
+                      handlePlaySpotifyItem(item, tracks, title, fallbackAlbum)
+                    }
+                    className={`grid ${gridCols} gap-3 items-center px-3 py-2.5 rounded-md hover:bg-white/[0.08] group cursor-pointer transition-colors`}
+                  >
+                    <div className="text-center text-xs font-mono text-neutral-400">
+                      {isRowLoading ? (
+                        <Loader2
+                          className="w-4 h-4 animate-spin mx-auto"
+                          style={{ color: 'var(--accent-color)' }}
+                        />
+                      ) : isActive && isPlaying ? (
+                        <AudioLines
+                          className="w-4 h-4 animate-pulse mx-auto"
+                          style={{ color: 'var(--accent-color)' }}
+                        />
+                      ) : (
+                        <>
+                          <span className="group-hover:hidden">{idx + 1}</span>
+                          <Play className="w-3.5 h-3.5 text-white fill-white hidden group-hover:block mx-auto" />
+                        </>
                       )}
-                      <span className="truncate">
-                        {isRowLoading ? (
-                          <span style={{ color: 'var(--accent-color)' }}>
-                            Loading full track...
-                          </span>
-                        ) : (
-                          <ClickableArtists
-                            artistText={item.artist_name}
-                            artistSpotifyId={item.artist_spotify_id}
-                            onNavigate={onNavigate}
-                          />
+                    </div>
+
+                    <div className="min-w-0">
+                      <p
+                        className="text-sm font-semibold truncate"
+                        style={{ color: isActive ? 'var(--accent-color)' : '#ffffff' }}
+                      >
+                        {item.title}
+                      </p>
+                      <div className="flex items-center gap-1.5 text-xs text-neutral-400 truncate">
+                        {isCached && (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#1DB954] shrink-0" />
                         )}
+                        <span className="truncate">
+                          {isRowLoading ? (
+                            <span style={{ color: 'var(--accent-color)' }}>
+                              Loading full track...
+                            </span>
+                          ) : (
+                            <ClickableArtists
+                              artistText={item.artist_name}
+                              artistSpotifyId={item.artist_spotify_id}
+                              onNavigate={onNavigate}
+                            />
+                          )}
+                        </span>
+                      </div>
+                    </div>
+
+                    {isMixingEnabled && (
+                      <span className="text-xs font-mono text-neutral-300 tabular-nums text-right">
+                        {estimateBpm(curMapped)}
+                      </span>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2">
+                      {item.play_count && item.play_count > 0 ? (
+                        <span
+                          className="text-[11px] font-mono text-neutral-400 tabular-nums"
+                          title={`${item.play_count.toLocaleString()} plays`}
+                        >
+                          {item.play_count.toLocaleString()}
+                        </span>
+                      ) : item.popularity && item.popularity > 0 ? (
+                        <span
+                          className="text-[10px] font-mono text-neutral-500 tabular-nums"
+                          title={`Spotify Popularity: ${item.popularity}/100`}
+                        >
+                          {item.popularity}%
+                        </span>
+                      ) : null}
+                      <span className="text-xs font-mono text-neutral-400 tabular-nums text-right">
+                        {formatDuration(item.duration_sec)}
                       </span>
                     </div>
                   </div>
 
-                  <span className="text-xs font-mono text-neutral-400 tabular-nums text-right">
-                    {formatDuration(item.duration_sec)}
-                  </span>
+                  {isMixingEnabled && curMapped && nextMapped && pairTransition && (
+                    <div className="flex items-center gap-2 pl-[46px] py-1">
+                      <div className="w-px h-4 bg-white/15" />
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditingTransition({
+                            pairKey: buildTransitionPairKey(curMapped, nextMapped),
+                            fromTrack: curMapped,
+                            toTrack: nextMapped,
+                          });
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
+                          pairTransition.isCustom
+                            ? 'bg-[#1DB954]/20 text-[#1DB954] hover:bg-[#1DB954]/30'
+                            : 'bg-white/[0.06] text-neutral-300 hover:bg-white/15 hover:text-white'
+                        }`}
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        <span>
+                          {pairTransition.isCustom
+                            ? `Custom • ${pairTransition.durationSec}s`
+                            : 'Auto'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}

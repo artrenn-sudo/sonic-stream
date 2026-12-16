@@ -498,33 +498,47 @@ router.post('/tracks/:id/upgrade-full', async (req, res) => {
   }
 });
 
-async function performVideoFetch(track) {
+const VALID_VIDEO_QUALITIES = new Set(['360', '480', '720', '1080']);
+
+function normalizeVideoQuality(raw) {
+  const clean = String(raw || '').replace(/p$/i, '').trim();
+  return VALID_VIDEO_QUALITIES.has(clean) ? clean : '720';
+}
+
+async function performVideoFetch(track, quality = '720') {
+  const q = normalizeVideoQuality(quality);
   fs.mkdirSync(VIDEO_DIR, { recursive: true });
 
-  const cleanArtist = cleanLyricsQuery(track.artist_name || '');
-  const cleanTitle = cleanLyricsQuery(track.title || '');
-  const query = `${cleanArtist} ${cleanTitle} official mv`.trim();
+  let videoId =
+    typeof track.youtube_id === 'string' && /^[a-zA-Z0-9_-]{4,32}$/.test(track.youtube_id.trim())
+      ? track.youtube_id.trim()
+      : '';
 
-  const { stdout } = await execFileAsync(
-    'yt-dlp',
-    ['--flat-playlist', '--dump-json', '--no-warnings', `ytsearch3:${query}`],
-    { timeout: 25000, maxBuffer: 10 * 1024 * 1024 }
-  );
+  if (!videoId) {
+    const cleanArtist = cleanLyricsQuery(track.artist_name || '');
+    const cleanTitle = cleanLyricsQuery(track.title || '');
+    const query = `${cleanArtist} ${cleanTitle} official mv`.trim();
 
-  let videoId = '';
-  for (const line of stdout.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      const entry = JSON.parse(trimmed);
-      const vid = typeof entry.id === 'string' ? entry.id.trim() : '';
-      const dur = Number(entry.duration);
-      if (vid && /^[a-zA-Z0-9_-]{4,32}$/.test(vid) && dur >= 30 && dur <= 720) {
-        videoId = vid;
-        break;
+    const { stdout } = await execFileAsync(
+      'yt-dlp',
+      ['--flat-playlist', '--dump-json', '--no-warnings', `ytsearch3:${query}`],
+      { timeout: 25000, maxBuffer: 10 * 1024 * 1024 }
+    );
+
+    for (const line of stdout.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const entry = JSON.parse(trimmed);
+        const vid = typeof entry.id === 'string' ? entry.id.trim() : '';
+        const dur = Number(entry.duration);
+        if (vid && /^[a-zA-Z0-9_-]{4,32}$/.test(vid) && (!dur || (dur >= 15 && dur <= 1200))) {
+          videoId = vid;
+          break;
+        }
+      } catch {
+        // Skip malformed NDJSON lines.
       }
-    } catch {
-      // Skip malformed NDJSON lines.
     }
   }
 
@@ -532,15 +546,15 @@ async function performVideoFetch(track) {
     throw new Error('No matching music video found');
   }
 
-  const outputMp4 = path.join(VIDEO_DIR, `vid_${track.id}.mp4`);
-  const outputTemplate = path.join(VIDEO_DIR, `vid_${track.id}.%(ext)s`);
+  const outputMp4 = path.join(VIDEO_DIR, `vid_${track.id}_${q}p.mp4`);
+  const outputTemplate = path.join(VIDEO_DIR, `vid_${track.id}_${q}p.%(ext)s`);
   const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
 
   await execFileAsync(
     'yt-dlp',
     [
       '-f',
-      'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best',
+      `bestvideo[height<=${q}][ext=mp4]+bestaudio[ext=m4a]/best[height<=${q}][ext=mp4]/best[ext=mp4]`,
       '--merge-output-format',
       'mp4',
       '--no-playlist',
@@ -556,15 +570,16 @@ async function performVideoFetch(track) {
     throw new Error('Video download failed: MP4 output not found');
   }
 
-  const videoUrl = `/uploads/video/vid_${track.id}.mp4`;
+  const videoUrl = `/uploads/video/vid_${track.id}_${q}p.mp4`;
   await run('UPDATE tracks SET video_url = ? WHERE id = ?', [videoUrl, track.id]);
-  return { video_url: videoUrl, cached: false };
+  return { video_url: videoUrl, quality: q, cached: false };
 }
 
 router.post('/tracks/:id/fetch-video', async (req, res) => {
   try {
+    const quality = normalizeVideoQuality(req.body?.quality || req.query?.quality);
     const track = await get(
-      `SELECT t.id, t.title, t.video_url, ar.name AS artist_name
+      `SELECT t.id, t.title, t.video_url, t.youtube_id, ar.name AS artist_name
        FROM tracks t
        LEFT JOIN artists ar ON ar.id = t.artist_id
        WHERE t.id = ?`,
@@ -574,18 +589,20 @@ router.post('/tracks/:id/fetch-video', async (req, res) => {
       return res.status(404).json({ error: 'Track not found' });
     }
 
-    if (track.video_url) {
-      const rel = track.video_url.replace(/^\/+/, '').replace(/^uploads[\\/]/, '');
-      const diskPath = path.join(UPLOADS_ROOT, rel);
-      if (fs.existsSync(diskPath)) {
-        return res.json({ video_url: track.video_url, cached: true });
+    const expectedFileName = `vid_${track.id}_${quality}p.mp4`;
+    const expectedDiskPath = path.join(VIDEO_DIR, expectedFileName);
+    if (fs.existsSync(expectedDiskPath)) {
+      const videoUrl = `/uploads/video/${expectedFileName}`;
+      if (track.video_url !== videoUrl) {
+        await run('UPDATE tracks SET video_url = ? WHERE id = ?', [videoUrl, track.id]);
       }
+      return res.json({ video_url: videoUrl, quality, cached: true });
     }
 
-    const lockKey = String(track.id);
+    const lockKey = `${track.id}:${quality}`;
     let promise = inFlightVideos.get(lockKey);
     if (!promise) {
-      promise = performVideoFetch(track).finally(() => {
+      promise = performVideoFetch(track, quality).finally(() => {
         inFlightVideos.delete(lockKey);
       });
       inFlightVideos.set(lockKey, promise);

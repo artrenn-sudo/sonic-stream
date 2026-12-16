@@ -47,6 +47,8 @@ const artistProfileCache = new Map();
 const ARTIST_CACHE_TTL_MS = 10 * 60 * 1000;
 const homeFeedCache = new Map();
 const HOME_FEED_TTL_MS = 5 * 60 * 1000;
+const monthlyListenersCache = new Map();
+const MONTHLY_LISTENERS_TTL_MS = 6 * 60 * 60 * 1000;
 
 function getCredentials() {
   loadServerEnv();
@@ -183,6 +185,55 @@ function mapSpotifyArtist(item) {
   };
 }
 
+function mapSpotifyPlaylist(item) {
+  const images = Array.isArray(item.images) ? item.images : [];
+  const rawDesc = String(item.description || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return {
+    spotify_id: item.id,
+    title: item.name || 'Playlist',
+    description: rawDesc,
+    cover_url: images[0]?.url || '',
+    owner_name: item.owner?.display_name || item.owner?.id || 'Spotify',
+    track_count: Number(item.tracks?.total) || 0,
+  };
+}
+
+async function fetchSpotifyMonthlyListeners(spotifyArtistId) {
+  const cleanId = String(spotifyArtistId || '').trim();
+  if (!cleanId) return null;
+
+  const cached = monthlyListenersCache.get(cleanId);
+  if (cached && Date.now() - cached.timestamp < MONTHLY_LISTENERS_TTL_MS) {
+    return cached.value;
+  }
+
+  try {
+    const res = await fetch(`https://open.spotify.com/artist/${encodeURIComponent(cleanId)}`, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    const metaMatch =
+      html.match(/<meta\s+(?:name="description"|property="og:description")\s+content="([^"]+)"/i) ||
+      html.match(/content="([^"]+)"\s+(?:name="description"|property="og:description")/i);
+    const haystack = metaMatch ? metaMatch[1] : html.slice(0, 12000);
+    const listenerMatch = haystack.match(/([\d,.]+(?:\.\d+)?\s*[MK]?)\s+monthly\s+listeners/i);
+    const value = listenerMatch ? listenerMatch[1].trim() : null;
+    monthlyListenersCache.set(cleanId, { timestamp: Date.now(), value });
+    return value;
+  } catch {
+    return null;
+  }
+}
+
 function normalizeName(str) {
   return String(str || '')
     .toLowerCase()
@@ -195,19 +246,31 @@ function normalizeName(str) {
 async function searchSpotify(query, limit = 8) {
   const { configured } = getCredentials();
   if (!configured) {
-    return { configured: false, artists: [], albums: [], tracks: [] };
+    return { configured: false, artists: [], albums: [], tracks: [], playlists: [] };
   }
   const safeLimit = Math.max(1, Math.min(10, Number(limit) || 8));
   const data = await spotifyGet(
-    `/search?q=${encodeURIComponent(query)}&type=artist,album,track&market=US&limit=${safeLimit}`
+    `/search?q=${encodeURIComponent(query)}&type=artist,album,track,playlist&market=US&limit=${safeLimit}`
   );
 
   return {
     configured: true,
-    artists: (data.artists?.items || []).map(mapSpotifyArtist),
-    albums: (data.albums?.items || []).map(mapSpotifyAlbum),
-    tracks: (data.tracks?.items || []).map((t) => mapSpotifyTrack(t)),
+    artists: (data.artists?.items || []).filter(Boolean).map(mapSpotifyArtist),
+    albums: (data.albums?.items || []).filter(Boolean).map(mapSpotifyAlbum),
+    tracks: (data.tracks?.items || []).filter(Boolean).map((t) => mapSpotifyTrack(t)),
+    playlists: (data.playlists?.items || []).filter(Boolean).map(mapSpotifyPlaylist),
   };
+}
+
+async function getSpotifyPlaylistDetail(spotifyId) {
+  const raw = await spotifyGet(`/playlists/${encodeURIComponent(spotifyId)}?market=US`);
+  const playlist = mapSpotifyPlaylist(raw);
+  const items = Array.isArray(raw.tracks?.items) ? raw.tracks.items : [];
+  const tracks = items
+    .map((entry) => entry?.track)
+    .filter((tr) => tr && tr.id && (!tr.type || tr.type === 'track'))
+    .map((tr) => mapSpotifyTrack(tr));
+  return { playlist, tracks };
 }
 
 async function fetchFallbackTopTracks(artistName, spotifyId) {
@@ -355,9 +418,10 @@ async function getSpotifyArtistProfile(spotifyId) {
     }
   }
 
-  const [relatedArtists, wikiInfo] = await Promise.all([
+  const [relatedArtists, wikiInfo, monthlyListeners] = await Promise.all([
     fetchRelatedSpotifyArtists(cleanId, artist.name, artist.genres),
     fetchWikipediaArtistBio(artist.name),
+    fetchSpotifyMonthlyListeners(cleanId),
   ]);
 
   const allYears = [...albums, ...singles]
@@ -368,6 +432,7 @@ async function getSpotifyArtistProfile(spotifyId) {
 
   const enrichedArtist = {
     ...artist,
+    monthly_listeners: monthlyListeners,
     bio: wikiInfo?.bio || '',
     wikipedia_url: wikiInfo?.wikipedia_url || '',
     release_count: releaseCount,
@@ -477,6 +542,58 @@ function isNoisyTitle(text) {
   return SPAM_KEYWORDS_REGEX.test(String(text || ''));
 }
 
+async function fetchGlobalTopHitsChart() {
+  try {
+    const res = await fetch(
+      'https://rss.marketingtools.apple.com/api/v2/us/music/most-played/25/songs.json',
+      { signal: AbortSignal.timeout(3500) }
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    const results = Array.isArray(data?.feed?.results) ? data.feed.results : [];
+    return results.slice(0, 15).map((entry, idx) => ({
+      spotify_id: entry.id ? `apple_${entry.id}` : '',
+      title: entry.name || 'Untitled',
+      artist_name: entry.artistName || 'Artist',
+      artist_spotify_id: '',
+      album_title: entry.collectionName || 'Global Top Hits',
+      album_spotify_id: '',
+      cover_url: entry.artworkUrl100
+        ? String(entry.artworkUrl100).replace('100x100bb', '600x600bb')
+        : '',
+      duration_sec: 0,
+      popularity: Math.max(50, 100 - idx * 2),
+      chart_rank: idx + 1,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function fetchCommunityGlobalPlaylists() {
+  try {
+    const settled = await Promise.allSettled([
+      spotifyGet(`/search?q=${encodeURIComponent('Top 50 Global')}&type=playlist&market=US&limit=8`),
+      spotifyGet(`/search?q=${encodeURIComponent('Global Top Hits')}&type=playlist&market=US&limit=8`),
+    ]);
+    const seen = new Set();
+    const playlists = [];
+    for (const res of settled) {
+      if (res.status !== 'fulfilled') continue;
+      for (const raw of res.value.playlists?.items || []) {
+        if (!raw || !raw.id || isNoisyTitle(raw.name)) continue;
+        if (seen.has(raw.id)) continue;
+        seen.add(raw.id);
+        playlists.push(mapSpotifyPlaylist(raw));
+        if (playlists.length >= 12) return playlists;
+      }
+    }
+    return playlists;
+  } catch {
+    return [];
+  }
+}
+
 async function getPersonalizedHomeFeed(rawGenres = []) {
   const { configured } = getCredentials();
   const cleanGenres = rawGenres
@@ -487,12 +604,15 @@ async function getPersonalizedHomeFeed(rawGenres = []) {
     cleanGenres.length > 0 ? cleanGenres : ['Pop', 'K-Pop', 'R&B', 'Hip-Hop'];
 
   if (!configured) {
+    const globalTopHits = await fetchGlobalTopHitsChart();
     return {
       configured: false,
       genres: activeGenres,
       topHits: [],
       recommendedMixes: [],
       popularArtists: [],
+      globalTopHits,
+      communityPlaylists: [],
     };
   }
 
@@ -514,7 +634,11 @@ async function getPersonalizedHomeFeed(rawGenres = []) {
     ),
   ];
 
-  const settled = await Promise.allSettled(requests);
+  const [settled, globalTopHits, communityPlaylists] = await Promise.all([
+    Promise.allSettled(requests),
+    fetchGlobalTopHitsChart(),
+    fetchCommunityGlobalPlaylists(),
+  ]);
   const seenTracks = new Set();
   const seenAlbums = new Set();
   const seenArtists = new Set();
@@ -573,6 +697,8 @@ async function getPersonalizedHomeFeed(rawGenres = []) {
     topHits,
     recommendedMixes,
     popularArtists,
+    globalTopHits,
+    communityPlaylists,
   };
   homeFeedCache.set(cacheKey, { timestamp: Date.now(), data: payload });
   return payload;
@@ -652,9 +778,11 @@ module.exports = {
   searchSpotify,
   getSpotifyArtistProfile,
   getSpotifyAlbumDetail,
+  getSpotifyPlaylistDetail,
   findSpotifyArtistByName,
   findSpotifyAlbumByTitle,
   getSpotifyRecommendations,
   getPersonalizedHomeFeed,
   classifyReleaseLabel,
+  fetchSpotifyMonthlyListeners,
 };

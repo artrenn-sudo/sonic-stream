@@ -360,6 +360,7 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
     let debutYear = null;
     let releaseCount = mergedAlbums.length;
     let wikipediaUrl = artist.wikipedia_url || '';
+    let monthlyListeners = null;
 
     const needsWiki =
       !artist.bio ||
@@ -388,6 +389,7 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
           const spProfile = await getSpotifyArtistProfile(targetSpotifyId);
           artistFollowers = spProfile.artist.followers || 0;
           artistGenres = spProfile.artist.genres || [];
+          monthlyListeners = spProfile.artist.monthly_listeners || null;
           relatedArtists = spProfile.relatedArtists || [];
           if (!wikipediaUrl && spProfile.artist.wikipedia_url) {
             wikipediaUrl = spProfile.artist.wikipedia_url;
@@ -469,6 +471,9 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
               if (!matchedLocal.cover_url && spTr.cover_url) {
                 matchedLocal.cover_url = spTr.cover_url;
               }
+              if (spTr.popularity) {
+                matchedLocal.popularity = spTr.popularity;
+              }
               return;
             }
             if (!existingTrackKeys.has(norm)) {
@@ -485,6 +490,7 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
                 genre: 'Spotify',
                 lyrics: '',
                 play_count: 0,
+                popularity: Number(spTr.popularity) || 0,
                 is_preview: 0,
                 spotify_id: spTr.spotify_id,
                 artist_name: spTr.artist_name || artist.name,
@@ -564,6 +570,7 @@ router.get('/artists/:id', optionalAuth, async (req, res) => {
       artist: {
         ...artist,
         followers: artistFollowers,
+        monthly_listeners: monthlyListeners,
         genres: artistGenres,
         wikipedia_url: wikipediaUrl,
         release_count: releaseCount,

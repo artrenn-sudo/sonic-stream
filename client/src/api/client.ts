@@ -11,6 +11,7 @@ import type {
   SpotifyAlbumDetailResponse,
   SpotifyArtistDetailResponse,
   SpotifyHomeFeedResponse,
+  SpotifyPlaylistDetailResponse,
   SpotifySearchResponse,
   SpotifyTrackItem,
   Track,
@@ -195,10 +196,14 @@ export const api = {
       method: 'POST',
     }),
 
-  fetchTrackVideo: (trackId: number) =>
-    request<{ video_url: string; cached: boolean }>(`/api/tracks/${trackId}/fetch-video`, {
-      method: 'POST',
-    }),
+  fetchTrackVideo: (trackId: number, quality: '360' | '480' | '720' | '1080' = '720') =>
+    request<{ video_url: string; quality?: string; cached: boolean }>(
+      `/api/tracks/${trackId}/fetch-video`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ quality }),
+      }
+    ),
 
   spotifySearch: (query: string, limit = 8) =>
     request<SpotifySearchResponse>(
@@ -213,6 +218,11 @@ export const api = {
   getSpotifyAlbum: (spotifyId: string) =>
     request<SpotifyAlbumDetailResponse>(
       `/api/spotify/albums/${encodeURIComponent(spotifyId)}`
+    ),
+
+  getSpotifyPlaylist: (spotifyId: string) =>
+    request<SpotifyPlaylistDetailResponse>(
+      `/api/spotify/playlists/${encodeURIComponent(spotifyId)}`
     ),
 
   playSpotifyTrack: (item: SpotifyTrackItem & { album_id?: number }) =>
@@ -285,7 +295,7 @@ export const api = {
       '/api/stats'
     ),
 
-  discoverSearch: (query: string, limit = 8) =>
+  discoverSearch: (query: string, limit = 15) =>
     request<{ results: DiscoverResult[] }>(
       `/api/discover/search?q=${encodeURIComponent(query)}&limit=${limit}`
     ),

@@ -664,6 +664,7 @@ export function DetailView({
           releaseCount={artist.release_count}
           debutYear={artist.debut_year}
           followers={artist.followers || 0}
+          monthlyListeners={artist.monthly_listeners}
           genres={artist.genres || []}
           localArtistId={artist.id}
           spotifyArtistId={artist.spotify_id}
@@ -710,7 +711,7 @@ export function DetailView({
     }`;
   }
 
-  const showMixMode = route.type === 'playlist' && isMixingEnabled;
+  const showMixMode = (route.type === 'playlist' || route.type === 'album') && isMixingEnabled;
   const gridColsClass = showMixMode
     ? 'grid-cols-[40px_1.4fr_1fr_64px_110px]'
     : 'grid-cols-[40px_1.4fr_1fr_110px]';
@@ -892,7 +893,7 @@ export function DetailView({
                 </div>
               )}
 
-              {route.type === 'playlist' && (
+              {(route.type === 'playlist' || route.type === 'album') && (
                 <div className="relative flex flex-col items-center">
                   <button
                     type="button"
@@ -1474,6 +1475,14 @@ export function DetailView({
                           )}
 
                           <div className="flex items-center justify-end gap-2">
+                            {track.play_count > 0 && (
+                              <span
+                                className="hidden md:inline-block text-[11px] font-mono text-neutral-400 tabular-nums mr-1"
+                                title={`${track.play_count.toLocaleString()} plays`}
+                              >
+                                {track.play_count.toLocaleString()}
+                              </span>
+                            )}
                             <button
                               type="button"
                               onClick={() => onToggleLike(track)}

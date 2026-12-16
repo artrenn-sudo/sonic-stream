@@ -142,6 +142,26 @@ export function HomeView({
     return feed.popularArtists.filter((a) => a.name.toLowerCase().includes(query));
   }, [feed.popularArtists, query]);
 
+  const filteredGlobalHits = useMemo(() => {
+    const list = feed.globalTopHits || [];
+    if (!query) return list;
+    return list.filter(
+      (t) =>
+        t.title.toLowerCase().includes(query) ||
+        t.artist_name.toLowerCase().includes(query)
+    );
+  }, [feed.globalTopHits, query]);
+
+  const filteredCommunityPlaylists = useMemo(() => {
+    const list = feed.communityPlaylists || [];
+    if (!query) return list;
+    return list.filter(
+      (p) =>
+        p.title.toLowerCase().includes(query) ||
+        p.owner_name.toLowerCase().includes(query)
+    );
+  }, [feed.communityPlaylists, query]);
+
   const quickAccessItems = useMemo(() => {
     const items: QuickAccessItem[] = [
       {
@@ -429,6 +449,123 @@ export function HomeView({
               </section>
             )}
 
+            {/* Global Top Hits (Apple Music Daily Chart) */}
+            {filteredGlobalHits.length > 0 && (
+              <section>
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-xl font-bold text-white tracking-tight">
+                    Global Top Hits
+                  </h2>
+                  <span className="text-[11px] font-semibold text-neutral-400">
+                    Daily Chart
+                  </span>
+                </div>
+                <div className="flex gap-2 overflow-x-auto dark-scrollbar pb-2 -mx-2 px-2">
+                  {filteredGlobalHits.map((hit, idx) => {
+                    const hitKey = hit.spotify_id || `${hit.title}-${idx}`;
+                    const isHitLoading = Boolean(hit.spotify_id && loadingSpotifyId === hit.spotify_id);
+                    return (
+                      <button
+                        key={hitKey}
+                        type="button"
+                        onClick={() => handlePlayHit(hit)}
+                        className="w-44 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] transition-colors text-left group cursor-pointer"
+                      >
+                        <div className="relative mb-3">
+                          <div className="w-full aspect-square rounded-md overflow-hidden bg-[#282828] shadow-[0_8px_24px_rgba(0,0,0,0.5)] flex items-center justify-center">
+                            {hit.cover_url ? (
+                              <img
+                                src={hit.cover_url}
+                                alt={hit.title}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Disc3 className="w-10 h-10 text-white/80" />
+                            )}
+                          </div>
+                          <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/75 text-[10px] font-bold text-white">
+                            #{hit.chart_rank || idx + 1}
+                          </span>
+                          <span
+                            className={`w-11 h-11 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 transition-all shadow-xl ${
+                              isHitLoading
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0'
+                            }`}
+                            style={{ backgroundColor: 'var(--accent-color)' }}
+                          >
+                            {isHitLoading ? (
+                              <Loader2 className="w-5 h-5 animate-spin text-black" />
+                            ) : (
+                              <Play className="w-5 h-5 fill-black ml-0.5" />
+                            )}
+                          </span>
+                        </div>
+                        <p className="text-sm font-bold text-white truncate">
+                          {hit.title}
+                        </p>
+                        <div className="text-xs text-[#a7a7a7] truncate mt-1">
+                          <ClickableArtists
+                            artistText={hit.artist_name}
+                            artistSpotifyId={hit.artist_spotify_id}
+                            onNavigate={onNavigate}
+                          />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* Community Playlists Shelf */}
+            {filteredCommunityPlaylists.length > 0 && (
+              <section>
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-xl font-bold text-white tracking-tight">
+                    Community Playlists
+                  </h2>
+                </div>
+                <div className="flex gap-2 overflow-x-auto dark-scrollbar pb-2 -mx-2 px-2">
+                  {filteredCommunityPlaylists.map((pl) => (
+                    <button
+                      key={pl.spotify_id}
+                      type="button"
+                      onClick={() =>
+                        onNavigate({ type: 'spotify-playlist', spotifyId: pl.spotify_id })
+                      }
+                      className="w-44 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] transition-colors text-left group cursor-pointer"
+                    >
+                      <div className="relative mb-3">
+                        <div className="w-full aspect-square rounded-md overflow-hidden bg-[#282828] shadow-[0_8px_24px_rgba(0,0,0,0.5)] flex items-center justify-center">
+                          {pl.cover_url ? (
+                            <img
+                              src={pl.cover_url}
+                              alt={pl.title}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <ListMusic className="w-10 h-10 text-white/80" />
+                          )}
+                        </div>
+                        <span
+                          className="w-11 h-11 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
+                          style={{ backgroundColor: 'var(--accent-color)' }}
+                        >
+                          <Play className="w-5 h-5 fill-black ml-0.5" />
+                        </span>
+                      </div>
+                      <p className="text-sm font-bold text-white truncate">{pl.title}</p>
+                      <p className="text-xs text-[#a7a7a7] truncate mt-1">
+                        By {pl.owner_name}
+                        {pl.track_count > 0 ? ` • ${pl.track_count} songs` : ''}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
             {/* Recommended Mixes & Releases Tailored to Genres */}
             {filteredMixes.length > 0 && (
               <section>
@@ -579,6 +716,123 @@ export function HomeView({
               </section>
             )}
 
+            {/* Global Top Hits (Apple Music Daily Chart) */}
+            {filteredGlobalHits.length > 0 && (
+              <section>
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-xl font-bold text-white tracking-tight">
+                    Global Top Hits
+                  </h2>
+                  <span className="text-[11px] font-semibold text-neutral-400">
+                    Daily Chart
+                  </span>
+                </div>
+                <div className="flex gap-2 overflow-x-auto dark-scrollbar pb-2 -mx-2 px-2">
+                  {filteredGlobalHits.map((hit, idx) => {
+                    const hitKey = hit.spotify_id || `${hit.title}-${idx}`;
+                    const isHitLoading = Boolean(hit.spotify_id && loadingSpotifyId === hit.spotify_id);
+                    return (
+                      <button
+                        key={hitKey}
+                        type="button"
+                        onClick={() => handlePlayHit(hit)}
+                        className="w-44 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] transition-colors text-left group cursor-pointer"
+                      >
+                        <div className="relative mb-3">
+                          <div className="w-full aspect-square rounded-md overflow-hidden bg-[#282828] shadow-[0_8px_24px_rgba(0,0,0,0.5)] flex items-center justify-center">
+                            {hit.cover_url ? (
+                              <img
+                                src={hit.cover_url}
+                                alt={hit.title}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Disc3 className="w-10 h-10 text-white/80" />
+                            )}
+                          </div>
+                          <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/75 text-[10px] font-bold text-white">
+                            #{hit.chart_rank || idx + 1}
+                          </span>
+                          <span
+                            className={`w-11 h-11 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 transition-all shadow-xl ${
+                              isHitLoading
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0'
+                            }`}
+                            style={{ backgroundColor: 'var(--accent-color)' }}
+                          >
+                            {isHitLoading ? (
+                              <Loader2 className="w-5 h-5 animate-spin text-black" />
+                            ) : (
+                              <Play className="w-5 h-5 fill-black ml-0.5" />
+                            )}
+                          </span>
+                        </div>
+                        <p className="text-sm font-bold text-white truncate">
+                          {hit.title}
+                        </p>
+                        <div className="text-xs text-[#a7a7a7] truncate mt-1">
+                          <ClickableArtists
+                            artistText={hit.artist_name}
+                            artistSpotifyId={hit.artist_spotify_id}
+                            onNavigate={onNavigate}
+                          />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* Community Playlists Shelf */}
+            {filteredCommunityPlaylists.length > 0 && (
+              <section>
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-xl font-bold text-white tracking-tight">
+                    Community Playlists
+                  </h2>
+                </div>
+                <div className="flex gap-2 overflow-x-auto dark-scrollbar pb-2 -mx-2 px-2">
+                  {filteredCommunityPlaylists.map((pl) => (
+                    <button
+                      key={pl.spotify_id}
+                      type="button"
+                      onClick={() =>
+                        onNavigate({ type: 'spotify-playlist', spotifyId: pl.spotify_id })
+                      }
+                      className="w-44 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] transition-colors text-left group cursor-pointer"
+                    >
+                      <div className="relative mb-3">
+                        <div className="w-full aspect-square rounded-md overflow-hidden bg-[#282828] shadow-[0_8px_24px_rgba(0,0,0,0.5)] flex items-center justify-center">
+                          {pl.cover_url ? (
+                            <img
+                              src={pl.cover_url}
+                              alt={pl.title}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <ListMusic className="w-10 h-10 text-white/80" />
+                          )}
+                        </div>
+                        <span
+                          className="w-11 h-11 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
+                          style={{ backgroundColor: 'var(--accent-color)' }}
+                        >
+                          <Play className="w-5 h-5 fill-black ml-0.5" />
+                        </span>
+                      </div>
+                      <p className="text-sm font-bold text-white truncate">{pl.title}</p>
+                      <p className="text-xs text-[#a7a7a7] truncate mt-1">
+                        By {pl.owner_name}
+                        {pl.track_count > 0 ? ` • ${pl.track_count} songs` : ''}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
             {/* Your Library Albums & Playlists Shelf */}
             {(filteredAlbums.length > 0 || filteredPlaylists.length > 0) && (
               <section>
@@ -666,6 +920,123 @@ export function HomeView({
                       </button>
                     );
                   })}
+                </div>
+              </section>
+            )}
+
+            {/* Global Top Hits (Apple Music Daily Chart) */}
+            {filteredGlobalHits.length > 0 && (
+              <section>
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-xl font-bold text-white tracking-tight">
+                    Global Top Hits
+                  </h2>
+                  <span className="text-[11px] font-semibold text-neutral-400">
+                    Daily Chart
+                  </span>
+                </div>
+                <div className="flex gap-2 overflow-x-auto dark-scrollbar pb-2 -mx-2 px-2">
+                  {filteredGlobalHits.map((hit, idx) => {
+                    const hitKey = hit.spotify_id || `${hit.title}-${idx}`;
+                    const isHitLoading = Boolean(hit.spotify_id && loadingSpotifyId === hit.spotify_id);
+                    return (
+                      <button
+                        key={hitKey}
+                        type="button"
+                        onClick={() => handlePlayHit(hit)}
+                        className="w-44 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] transition-colors text-left group cursor-pointer"
+                      >
+                        <div className="relative mb-3">
+                          <div className="w-full aspect-square rounded-md overflow-hidden bg-[#282828] shadow-[0_8px_24px_rgba(0,0,0,0.5)] flex items-center justify-center">
+                            {hit.cover_url ? (
+                              <img
+                                src={hit.cover_url}
+                                alt={hit.title}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Disc3 className="w-10 h-10 text-white/80" />
+                            )}
+                          </div>
+                          <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/75 text-[10px] font-bold text-white">
+                            #{hit.chart_rank || idx + 1}
+                          </span>
+                          <span
+                            className={`w-11 h-11 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 transition-all shadow-xl ${
+                              isHitLoading
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0'
+                            }`}
+                            style={{ backgroundColor: 'var(--accent-color)' }}
+                          >
+                            {isHitLoading ? (
+                              <Loader2 className="w-5 h-5 animate-spin text-black" />
+                            ) : (
+                              <Play className="w-5 h-5 fill-black ml-0.5" />
+                            )}
+                          </span>
+                        </div>
+                        <p className="text-sm font-bold text-white truncate">
+                          {hit.title}
+                        </p>
+                        <div className="text-xs text-[#a7a7a7] truncate mt-1">
+                          <ClickableArtists
+                            artistText={hit.artist_name}
+                            artistSpotifyId={hit.artist_spotify_id}
+                            onNavigate={onNavigate}
+                          />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* Community Playlists Shelf */}
+            {filteredCommunityPlaylists.length > 0 && (
+              <section>
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-xl font-bold text-white tracking-tight">
+                    Community Playlists
+                  </h2>
+                </div>
+                <div className="flex gap-2 overflow-x-auto dark-scrollbar pb-2 -mx-2 px-2">
+                  {filteredCommunityPlaylists.map((pl) => (
+                    <button
+                      key={pl.spotify_id}
+                      type="button"
+                      onClick={() =>
+                        onNavigate({ type: 'spotify-playlist', spotifyId: pl.spotify_id })
+                      }
+                      className="w-44 shrink-0 p-3 rounded-md bg-transparent hover:bg-[#1f1f1f] transition-colors text-left group cursor-pointer"
+                    >
+                      <div className="relative mb-3">
+                        <div className="w-full aspect-square rounded-md overflow-hidden bg-[#282828] shadow-[0_8px_24px_rgba(0,0,0,0.5)] flex items-center justify-center">
+                          {pl.cover_url ? (
+                            <img
+                              src={pl.cover_url}
+                              alt={pl.title}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <ListMusic className="w-10 h-10 text-white/80" />
+                          )}
+                        </div>
+                        <span
+                          className="w-11 h-11 rounded-full text-black flex items-center justify-center absolute right-2 bottom-2 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all shadow-xl"
+                          style={{ backgroundColor: 'var(--accent-color)' }}
+                        >
+                          <Play className="w-5 h-5 fill-black ml-0.5" />
+                        </span>
+                      </div>
+                      <p className="text-sm font-bold text-white truncate">{pl.title}</p>
+                      <p className="text-xs text-[#a7a7a7] truncate mt-1">
+                        By {pl.owner_name}
+                        {pl.track_count > 0 ? ` • ${pl.track_count} songs` : ''}
+                      </p>
+                    </button>
+                  ))}
                 </div>
               </section>
             )}

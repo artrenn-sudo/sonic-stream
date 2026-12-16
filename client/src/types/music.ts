@@ -30,6 +30,7 @@ export interface Artist {
   spotify_id?: string;
   wikipedia_url?: string;
   followers?: number;
+  monthly_listeners?: string | null;
   genres?: string[];
   release_count?: number;
   debut_year?: number | null;
@@ -60,6 +61,7 @@ export interface Track {
   genre: string;
   lyrics: string;
   play_count: number;
+  popularity?: number;
   is_preview?: number;
   youtube_id?: string;
   spotify_id?: string;
@@ -84,7 +86,9 @@ export interface DiscoverResult {
   videoId: string;
   title: string;
   artist: string;
+  channel?: string;
   duration_sec: number;
+  view_count?: number;
   thumbnail: string;
   url: string;
 }
@@ -95,6 +99,7 @@ export interface SpotifyArtistItem {
   name: string;
   avatar_url: string;
   followers: number;
+  monthly_listeners?: string | null;
   genres: string[];
   bio?: string;
   wikipedia_url?: string;
@@ -114,6 +119,15 @@ export interface SpotifyAlbumItem {
   release_label?: 'Album' | 'EP' | 'Single';
 }
 
+export interface SpotifyPlaylistItem {
+  spotify_id: string;
+  title: string;
+  description?: string;
+  cover_url: string;
+  owner_name: string;
+  track_count: number;
+}
+
 export interface SpotifyTrackItem {
   spotify_id: string;
   title: string;
@@ -123,6 +137,9 @@ export interface SpotifyTrackItem {
   album_spotify_id: string;
   cover_url: string;
   duration_sec: number;
+  popularity?: number;
+  play_count?: number;
+  chart_rank?: number;
   is_cached?: boolean;
   local_track_id?: number;
   file_url?: string;
@@ -133,6 +150,7 @@ export interface SpotifySearchResponse {
   artists: SpotifyArtistItem[];
   albums: SpotifyAlbumItem[];
   tracks: SpotifyTrackItem[];
+  playlists?: SpotifyPlaylistItem[];
 }
 
 export interface SpotifyArtistDetailResponse {
@@ -148,12 +166,19 @@ export interface SpotifyAlbumDetailResponse {
   tracks: SpotifyTrackItem[];
 }
 
+export interface SpotifyPlaylistDetailResponse {
+  playlist: SpotifyPlaylistItem;
+  tracks: SpotifyTrackItem[];
+}
+
 export interface SpotifyHomeFeedResponse {
   configured: boolean;
   genres: string[];
   topHits: SpotifyTrackItem[];
   recommendedMixes: SpotifyAlbumItem[];
   popularArtists: SpotifyArtistItem[];
+  globalTopHits?: SpotifyTrackItem[];
+  communityPlaylists?: SpotifyPlaylistItem[];
 }
 
 export interface HomeResponse {
@@ -235,6 +260,7 @@ export type RouteView =
   | { type: 'album'; id: number }
   | { type: 'spotify-artist'; spotifyId: string }
   | { type: 'spotify-album'; spotifyId: string }
+  | { type: 'spotify-playlist'; spotifyId: string }
   | { type: 'likes' }
   | { type: 'lyrics' }
   | { type: 'profile' };

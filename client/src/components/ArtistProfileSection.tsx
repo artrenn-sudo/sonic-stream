@@ -41,6 +41,7 @@ interface ArtistProfileSectionProps {
   releaseCount?: number;
   debutYear?: number | null;
   followers: number;
+  monthlyListeners?: string | null;
   genres: string[];
   localArtistId?: number;
   spotifyArtistId?: string;
@@ -66,9 +67,18 @@ function formatDuration(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-function formatListeners(count: number): string {
-  if (!count || count <= 0) return 'Verified Artist on SonicStream';
-  return `${count.toLocaleString()} followers`;
+function formatArtistStatsLine(
+  followers: number,
+  monthlyListeners?: string | null
+): string {
+  const parts: string[] = [];
+  if (monthlyListeners) {
+    parts.push(`${monthlyListeners} monthly listeners`);
+  }
+  if (followers > 0) {
+    parts.push(`${followers.toLocaleString()} followers`);
+  }
+  return parts.length > 0 ? parts.join(' • ') : 'Verified Artist on SonicStream';
 }
 
 export function ArtistProfileSection({
@@ -80,6 +90,7 @@ export function ArtistProfileSection({
   releaseCount,
   debutYear,
   followers,
+  monthlyListeners,
   genres,
   localArtistId,
   spotifyArtistId,
@@ -222,7 +233,7 @@ export function ArtistProfileSection({
             </h1>
 
             <p className="text-sm font-medium text-white/90 pt-1">
-              {formatListeners(followers)}
+              {formatArtistStatsLine(followers, monthlyListeners)}
             </p>
           </div>
         </div>
@@ -409,7 +420,31 @@ export function ArtistProfileSection({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-4">
+                      {track.play_count > 0 ? (
+                        <span
+                          className="hidden sm:inline-block text-xs font-mono text-neutral-400 tabular-nums"
+                          title={`${track.play_count.toLocaleString()} local plays`}
+                        >
+                          {track.play_count.toLocaleString()} plays
+                        </span>
+                      ) : track.popularity && track.popularity > 0 ? (
+                        <div
+                          className="hidden sm:flex items-center gap-1.5"
+                          title={`Spotify Popularity: ${track.popularity}/100`}
+                        >
+                          <div className="w-12 h-1.5 rounded-full bg-white/15 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-white/70"
+                              style={{ width: `${Math.min(100, track.popularity)}%` }}
+                            />
+                          </div>
+                          <span className="text-[11px] font-mono text-neutral-400 tabular-nums w-6 text-right">
+                            {track.popularity}
+                          </span>
+                        </div>
+                      ) : null}
+
                       {onToggleLike && (
                         <button
                           type="button"
@@ -604,11 +639,18 @@ export function ArtistProfileSection({
             )}
 
             <div className="relative z-10 space-y-2">
-              {followers > 0 && (
-                <p className="text-lg font-extrabold text-white">
-                  {followers.toLocaleString()} followers
-                </p>
-              )}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                {monthlyListeners && (
+                  <p className="text-lg font-extrabold text-white">
+                    {monthlyListeners} monthly listeners
+                  </p>
+                )}
+                {followers > 0 && (
+                  <p className="text-sm font-semibold text-neutral-200">
+                    {followers.toLocaleString()} followers
+                  </p>
+                )}
+              </div>
 
               <p className="text-sm text-neutral-200 leading-relaxed max-w-2xl line-clamp-3">
                 {bio || `${name} official catalog and discography on SonicStream.`}
@@ -657,6 +699,13 @@ export function ArtistProfileSection({
 
             <div className="p-6 grid grid-cols-1 md:grid-cols-[200px_1fr] gap-6">
               <div className="space-y-4">
+                {monthlyListeners && (
+                  <div>
+                    <p className="text-2xl font-black text-white">{monthlyListeners}</p>
+                    <p className="text-xs text-neutral-400">Monthly Listeners</p>
+                  </div>
+                )}
+
                 {followers > 0 && (
                   <div>
                     <p className="text-2xl font-black text-white">

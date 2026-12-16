@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   AudioLines,
   Disc3,
+  Film,
   Globe,
   Heart,
   History,
@@ -54,6 +55,14 @@ function formatDuration(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
+function formatViews(views?: number): string {
+  if (!views || views <= 0) return '';
+  if (views >= 1_000_000_000) return `${(views / 1_000_000_000).toFixed(1)}B views`;
+  if (views >= 1_000_000) return `${(views / 1_000_000).toFixed(1)}M views`;
+  if (views >= 1_000) return `${(views / 1_000).toFixed(1)}K views`;
+  return `${views} views`;
+}
+
 export function SearchView({
   query,
   recentSearches,
@@ -65,7 +74,7 @@ export function SearchView({
   onOpenContextMenu,
   onLibraryChanged,
 }: SearchViewProps) {
-  const { currentTrack, isPlaying } = usePlayer();
+  const { currentTrack, isPlaying, switchMediaMode, setExpandedOpen } = usePlayer();
   const [activeTab, setActiveTab] = useState<SearchTab>('All');
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState<SearchResponse>({
@@ -165,7 +174,7 @@ export function SearchView({
     }
   };
 
-  const handleImportAndPlay = async (item: DiscoverResult) => {
+  const handleImportAndPlay = async (item: DiscoverResult, openVideo = false) => {
     if (importingVideoId) return;
     setImportingVideoId(item.videoId);
     setOnlineError(null);
@@ -179,6 +188,10 @@ export function SearchView({
       });
       onPlayTrack(track, [track], 'YouTube Discover');
       onLibraryChanged();
+      if (openVideo) {
+        setExpandedOpen(true);
+        switchMediaMode('video');
+      }
     } catch (err: unknown) {
       setOnlineError(err instanceof Error ? err.message : 'Failed to cache online track');
     } finally {
@@ -250,6 +263,7 @@ export function SearchView({
     spotifyResults.tracks.length > 0 ||
     spotifyResults.artists.length > 0 ||
     spotifyResults.albums.length > 0 ||
+    (spotifyResults.playlists?.length || 0) > 0 ||
     spotifyLoading ||
     onlineResults.length > 0 ||
     onlineLoading;
@@ -658,6 +672,45 @@ export function SearchView({
               </section>
             )}
 
+          {/* Spotify Public Playlists */}
+          {(activeTab === 'All' || activeTab === 'Playlists') &&
+            (spotifyResults.playlists?.length || 0) > 0 && (
+              <section>
+                <h2 className="text-lg font-bold text-white mb-3">
+                  Public Playlists
+                </h2>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                  {(spotifyResults.playlists || []).map((pl) => (
+                    <button
+                      key={pl.spotify_id}
+                      type="button"
+                      onClick={() =>
+                        onNavigate({ type: 'spotify-playlist', spotifyId: pl.spotify_id })
+                      }
+                      className="rounded-lg bg-[#181818] hover:bg-[#242424] p-4 text-left transition-colors cursor-pointer"
+                    >
+                      <div className="w-full aspect-square rounded-md overflow-hidden bg-[#282828] flex items-center justify-center mb-3">
+                        {pl.cover_url ? (
+                          <img
+                            src={pl.cover_url}
+                            alt={pl.title}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <ListMusic className="w-8 h-8 text-white/80" />
+                        )}
+                      </div>
+                      <p className="text-sm font-semibold text-white truncate">{pl.title}</p>
+                      <p className="text-xs text-neutral-400 truncate">
+                        By {pl.owner_name}
+                        {pl.track_count > 0 ? ` • ${pl.track_count} songs` : ''}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
           {/* Spotify Live Tracks */}
           {(activeTab === 'All' || activeTab === 'Tracks') &&
             spotifyResults.tracks.length > 0 && (
@@ -768,7 +821,7 @@ export function SearchView({
                         key={item.videoId}
                         className="px-3 py-2 rounded-md hover:bg-white/[0.08] flex items-center gap-3 transition-colors"
                       >
-                        <div className="w-11 h-11 rounded-lg overflow-hidden bg-[#181818] shrink-0 flex items-center justify-center">
+                        <div className="w-16 h-10 rounded-md overflow-hidden bg-[#181818] shrink-0 flex items-center justify-center">
                           {item.thumbnail ? (
                             <img
                               src={item.thumbnail}
@@ -785,33 +838,50 @@ export function SearchView({
                             {item.title}
                           </p>
                           <p className="text-xs text-neutral-400 truncate">
-                            {item.artist}
+                            {item.channel || item.artist}
+                            {formatViews(item.view_count)
+                              ? ` • ${formatViews(item.view_count)}`
+                              : ''}
                           </p>
                         </div>
 
-                        <span className="text-xs font-mono text-neutral-400 tabular-nums w-12 text-right">
-                          {formatDuration(item.duration_sec)}
+                        <span className="text-xs font-mono text-neutral-400 tabular-nums w-14 text-right">
+                          {item.duration_sec > 0 ? formatDuration(item.duration_sec) : 'Live'}
                         </span>
 
-                        <button
-                          type="button"
-                          disabled={Boolean(importingVideoId)}
-                          onClick={() => handleImportAndPlay(item)}
-                          className="h-8 px-3.5 rounded-full text-xs font-bold text-black flex items-center gap-1.5 hover:opacity-90 disabled:opacity-60 transition-opacity cursor-pointer shrink-0"
-                          style={{ backgroundColor: 'var(--accent-color)' }}
-                        >
-                          {isImporting ? (
-                            <>
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              <span>Downloading...</span>
-                            </>
-                          ) : (
-                            <>
-                              <Play className="w-3.5 h-3.5 fill-black" />
-                              <span>Play</span>
-                            </>
-                          )}
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={Boolean(importingVideoId)}
+                            onClick={() => handleImportAndPlay(item, false)}
+                            title="Play Audio"
+                            className="h-8 px-3 rounded-full text-xs font-bold text-black flex items-center gap-1.5 hover:opacity-90 disabled:opacity-60 transition-opacity cursor-pointer"
+                            style={{ backgroundColor: 'var(--accent-color)' }}
+                          >
+                            {isImporting ? (
+                              <>
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                <span>Loading...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Play className="w-3.5 h-3.5 fill-black" />
+                                <span>Audio</span>
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={Boolean(importingVideoId)}
+                            onClick={() => handleImportAndPlay(item, true)}
+                            title="Watch Video"
+                            className="h-8 px-3 rounded-full text-xs font-bold bg-white/10 hover:bg-white/20 text-white flex items-center gap-1.5 disabled:opacity-60 transition-colors cursor-pointer"
+                          >
+                            <Film className="w-3.5 h-3.5" />
+                            <span>Video</span>
+                          </button>
+                        </div>
                       </div>
                     );
                   })}

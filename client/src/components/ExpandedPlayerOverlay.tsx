@@ -21,6 +21,8 @@ import {
   SkipForward,
   Sliders,
   Sparkles,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { api, resolveMediaUrl } from '../api/client';
 import { usePlayer } from '../context/PlayerContext';
@@ -73,14 +75,22 @@ export function ExpandedPlayerOverlay({
     mediaMode,
     videoLoading,
     videoError,
+    videoQuality,
+    volume,
+    isMuted,
+    playbackRate,
     isExpandedOpen,
     isQueueOpen,
     setExpandedOpen,
     setQueueOpen,
     switchMediaMode,
+    changeVideoQuality,
     registerVideoElement,
     togglePlay,
     seek,
+    setVolume,
+    toggleMute,
+    setPlaybackRate,
     nextTrack,
     prevTrack,
     toggleShuffle,
@@ -96,10 +106,68 @@ export function ExpandedPlayerOverlay({
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
   const [isVideoFullscreen, setIsVideoFullscreen] = useState(false);
   const [videoLyricsOffset, setVideoLyricsOffset] = useState<number>(0);
+  const [videoControlsVisible, setVideoControlsVisible] = useState(true);
+  const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
+  const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
+  const [hudBadge, setHudBadge] = useState<string | null>(null);
 
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const videoContainerRef = useRef<HTMLDivElement | null>(null);
   const activeLyricRef = useRef<HTMLButtonElement | null>(null);
+  const hideControlsTimerRef = useRef<number | null>(null);
+  const hudTimerRef = useRef<number | null>(null);
+
+  const triggerHud = (text: string) => {
+    setHudBadge(text);
+    if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
+    hudTimerRef.current = window.setTimeout(() => setHudBadge(null), 1100);
+  };
+
+  const bumpVideoControls = () => {
+    setVideoControlsVisible(true);
+    if (hideControlsTimerRef.current) {
+      window.clearTimeout(hideControlsTimerRef.current);
+    }
+    if (isVideoFullscreen && isPlaying && !speedMenuOpen && !qualityMenuOpen) {
+      hideControlsTimerRef.current = window.setTimeout(() => {
+        setVideoControlsVisible(false);
+      }, 2500);
+    }
+  };
+
+  useEffect(() => {
+    bumpVideoControls();
+    return () => {
+      if (hideControlsTimerRef.current) {
+        window.clearTimeout(hideControlsTimerRef.current);
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isVideoFullscreen, isPlaying, speedMenuOpen, qualityMenuOpen]);
+
+  useEffect(() => {
+    if (!isExpandedOpen || mediaMode !== 'video') return;
+    const onKeyHud = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (e.key === 'ArrowUp') {
+        const nextPct = Math.round(Math.min(1, volume + 0.05) * 100);
+        triggerHud(`Volume ${nextPct}%`);
+      } else if (e.key === 'ArrowDown') {
+        const nextPct = Math.round(Math.max(0, volume - 0.05) * 100);
+        triggerHud(`Volume ${nextPct}%`);
+      } else if (e.key === 'ArrowLeft') {
+        triggerHud('-5s');
+      } else if (e.key === 'ArrowRight') {
+        triggerHud('+5s');
+      } else if (e.key.toLowerCase() === 'm') {
+        triggerHud(isMuted ? `Volume ${Math.round(volume * 100)}%` : 'Muted');
+      }
+    };
+    window.addEventListener('keydown', onKeyHud);
+    return () => window.removeEventListener('keydown', onKeyHud);
+  }, [isExpandedOpen, mediaMode, volume, isMuted]);
 
   useEffect(() => {
     if (!currentTrack) {
@@ -418,6 +486,7 @@ export function ExpandedPlayerOverlay({
               >
                 <div
                   ref={videoContainerRef}
+                  onMouseMove={mediaMode === 'video' ? bumpVideoControls : undefined}
                   onDoubleClick={
                     mediaMode === 'video' ? handleToggleVideoFullscreen : undefined
                   }
@@ -436,7 +505,7 @@ export function ExpandedPlayerOverlay({
                   }
                 >
                   {mediaMode === 'video' ? (
-                    videoLoading || !currentTrack.video_url ? (
+                    videoLoading && !currentTrack.video_url ? (
                       <div className="flex flex-col items-center gap-2.5 text-neutral-300">
                         <Loader2
                           className="w-8 h-8 animate-spin"
@@ -451,52 +520,238 @@ export function ExpandedPlayerOverlay({
                         <video
                           key={currentTrack.id}
                           ref={registerVideoElement}
-                          src={resolveMediaUrl(currentTrack.video_url)}
+                          src={resolveMediaUrl(currentTrack.video_url || '')}
                           playsInline
                           onClick={togglePlay}
                           className="w-full h-full object-contain cursor-pointer"
                         />
 
-                        {/* Hover Video Controls Overlay (Play/Pause + Fullscreen Toggle) */}
-                        <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/80 via-black/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-between pointer-events-none">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              togglePlay();
-                            }}
-                            title={isPlaying ? 'Pause Video' : 'Play Video'}
-                            className="w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center pointer-events-auto cursor-pointer transition-colors"
-                          >
-                            {isPlaying ? (
-                              <Pause className="w-4 h-4 fill-white" />
-                            ) : (
-                              <Play className="w-4 h-4 fill-white ml-0.5" />
-                            )}
-                          </button>
+                        {videoLoading && (
+                          <div className="absolute inset-0 bg-black/50 flex flex-col items-center justify-center gap-2 pointer-events-none">
+                            <Loader2
+                              className="w-7 h-7 animate-spin"
+                              style={{ color: 'var(--accent-color)' }}
+                            />
+                            <span className="text-xs font-semibold text-white">
+                              Switching to {videoQuality}p...
+                            </span>
+                          </div>
+                        )}
 
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleToggleVideoFullscreen();
-                            }}
-                            title={
-                              isVideoFullscreen ? 'Exit Fullscreen' : 'Fullscreen Video'
-                            }
-                            className="w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center pointer-events-auto cursor-pointer transition-colors"
-                          >
-                            {isVideoFullscreen ? (
-                              <Minimize2 className="w-4 h-4" />
-                            ) : (
-                              <Maximize2 className="w-4 h-4" />
-                            )}
-                          </button>
+                        {hudBadge && (
+                          <div className="absolute top-6 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-full bg-black/80 backdrop-blur-md text-white text-xs font-bold shadow-xl pointer-events-none z-30">
+                            {hudBadge}
+                          </div>
+                        )}
+
+                        {/* Full-Featured Custom Video Control Bar */}
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className={`absolute inset-x-0 bottom-0 px-4 pt-8 pb-3 bg-gradient-to-t from-black/90 via-black/55 to-transparent transition-opacity duration-200 z-20 ${
+                            isVideoFullscreen
+                              ? videoControlsVisible
+                                ? 'opacity-100'
+                                : 'opacity-0 pointer-events-none'
+                              : 'opacity-0 group-hover:opacity-100'
+                          }`}
+                        >
+                          {/* Interactive Video Seek Bar */}
+                          <div className="flex items-center gap-2.5 mb-2.5">
+                            <span className="text-[11px] font-mono text-neutral-200 tabular-nums w-10">
+                              {formatTime(currentTime)}
+                            </span>
+                            <div className="relative flex-1 h-1.5 rounded-full bg-white/25 overflow-hidden group/seek">
+                              <div
+                                className="h-full rounded-full"
+                                style={{
+                                  width: `${
+                                    duration > 0
+                                      ? Math.min(100, (currentTime / duration) * 100)
+                                      : 0
+                                  }%`,
+                                  backgroundColor: 'var(--accent-color)',
+                                }}
+                              />
+                              <input
+                                type="range"
+                                min={0}
+                                max={Math.max(duration, 1)}
+                                step={0.25}
+                                value={Math.min(currentTime, duration || 0)}
+                                onChange={(e) => seek(Number(e.target.value))}
+                                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                              />
+                            </div>
+                            <span className="text-[11px] font-mono text-neutral-300 tabular-nums w-10 text-right">
+                              {formatTime(duration)}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            {/* Left: Prev, Play/Pause, Next, Volume */}
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={prevTrack}
+                                title="Previous"
+                                className="w-8 h-8 rounded-full hover:bg-white/15 text-white flex items-center justify-center cursor-pointer"
+                              >
+                                <SkipBack className="w-4 h-4 fill-white" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={togglePlay}
+                                title={isPlaying ? 'Pause' : 'Play'}
+                                className="w-9 h-9 rounded-full bg-white text-black hover:scale-105 transition-transform flex items-center justify-center cursor-pointer"
+                              >
+                                {isPlaying ? (
+                                  <Pause className="w-4 h-4 fill-black" />
+                                ) : (
+                                  <Play className="w-4 h-4 fill-black ml-0.5" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={nextTrack}
+                                title="Next"
+                                className="w-8 h-8 rounded-full hover:bg-white/15 text-white flex items-center justify-center cursor-pointer"
+                              >
+                                <SkipForward className="w-4 h-4 fill-white" />
+                              </button>
+
+                              <div className="flex items-center gap-1.5 ml-1">
+                                <button
+                                  type="button"
+                                  onClick={toggleMute}
+                                  title={isMuted ? 'Unmute' : 'Mute'}
+                                  className="w-8 h-8 rounded-full hover:bg-white/15 text-white flex items-center justify-center cursor-pointer"
+                                >
+                                  {isMuted || volume === 0 ? (
+                                    <VolumeX className="w-4 h-4 text-neutral-300" />
+                                  ) : (
+                                    <Volume2 className="w-4 h-4" />
+                                  )}
+                                </button>
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={1}
+                                  step={0.01}
+                                  value={isMuted ? 0 : volume}
+                                  onChange={(e) => setVolume(Number(e.target.value))}
+                                  className="w-16 sm:w-20 accent-[#1DB954] cursor-pointer"
+                                />
+                              </div>
+                            </div>
+
+                            {/* Right: Speed, Resolution, Inline Lyrics, Fullscreen */}
+                            <div className="flex items-center gap-1.5 relative">
+                              {/* Speed Selector */}
+                              <div className="relative">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSpeedMenuOpen((prev) => !prev);
+                                    setQualityMenuOpen(false);
+                                  }}
+                                  className="h-7 px-2.5 rounded-md bg-black/60 hover:bg-black/85 text-white text-[11px] font-mono font-bold cursor-pointer"
+                                >
+                                  {playbackRate}x
+                                </button>
+                                {speedMenuOpen && (
+                                  <div className="absolute bottom-9 right-0 bg-[#181818] border border-white/10 rounded-lg shadow-2xl p-1 min-w-[76px] z-30">
+                                    {[0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => (
+                                      <button
+                                        key={rate}
+                                        type="button"
+                                        onClick={() => {
+                                          setPlaybackRate(rate);
+                                          setSpeedMenuOpen(false);
+                                        }}
+                                        className={`w-full text-left px-2.5 py-1 rounded text-xs font-mono cursor-pointer ${
+                                          playbackRate === rate
+                                            ? 'bg-white/15 text-[#1DB954] font-bold'
+                                            : 'text-neutral-200 hover:bg-white/10'
+                                        }`}
+                                      >
+                                        {rate}x
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Quality Selector */}
+                              <div className="relative">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setQualityMenuOpen((prev) => !prev);
+                                    setSpeedMenuOpen(false);
+                                  }}
+                                  className="h-7 px-2.5 rounded-md bg-black/60 hover:bg-black/85 text-white text-[11px] font-mono font-bold cursor-pointer"
+                                >
+                                  {videoQuality}p
+                                </button>
+                                {qualityMenuOpen && (
+                                  <div className="absolute bottom-9 right-0 bg-[#181818] border border-white/10 rounded-lg shadow-2xl p-1 min-w-[80px] z-30">
+                                    {(['1080', '720', '480', '360'] as const).map((q) => (
+                                      <button
+                                        key={q}
+                                        type="button"
+                                        onClick={() => {
+                                          setQualityMenuOpen(false);
+                                          if (q !== videoQuality) {
+                                            changeVideoQuality(q);
+                                          }
+                                        }}
+                                        className={`w-full text-left px-2.5 py-1 rounded text-xs font-mono cursor-pointer ${
+                                          videoQuality === q
+                                            ? 'bg-white/15 text-[#1DB954] font-bold'
+                                            : 'text-neutral-200 hover:bg-white/10'
+                                        }`}
+                                      >
+                                        {q}p
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => setInlineLyricsOpen((prev) => !prev)}
+                                title="Toggle Synced Lyrics"
+                                className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                                  inlineLyricsOpen
+                                    ? 'bg-[#1DB954] text-black'
+                                    : 'bg-black/60 hover:bg-black/85 text-white'
+                                }`}
+                              >
+                                <Mic2 className="w-3.5 h-3.5" />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={handleToggleVideoFullscreen}
+                                title={
+                                  isVideoFullscreen ? 'Exit Fullscreen' : 'Fullscreen Video'
+                                }
+                                className="w-8 h-8 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center cursor-pointer transition-colors"
+                              >
+                                {isVideoFullscreen ? (
+                                  <Minimize2 className="w-4 h-4" />
+                                ) : (
+                                  <Maximize2 className="w-4 h-4" />
+                                )}
+                              </button>
+                            </div>
+                          </div>
                         </div>
 
                         {/* Optional Subtle Floating Current-Lyric Subtitle in Fullscreen */}
                         {isVideoFullscreen && inlineLyricsOpen && activeLyricText && (
-                          <div className="absolute inset-x-0 bottom-12 flex justify-center px-8 pointer-events-none">
+                          <div className="absolute inset-x-0 bottom-20 flex justify-center px-8 pointer-events-none">
                             <div className="px-6 py-2.5 rounded-full bg-black/75 backdrop-blur-sm text-white text-lg sm:text-2xl font-bold text-center shadow-2xl max-w-4xl">
                               {activeLyricText}
                             </div>

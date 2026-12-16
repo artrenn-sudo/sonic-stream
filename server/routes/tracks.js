@@ -505,81 +505,228 @@ function normalizeVideoQuality(raw) {
   return VALID_VIDEO_QUALITIES.has(clean) ? clean : '720';
 }
 
+const MV_BOOST_TITLE_RE = /official\s*(music\s*video|m\/?v|video)/i;
+const MV_BOOST_CHANNEL_RE =
+  /vevo|official|smtown|jyp|hybe|yg|netflix|sony|universal|warner/i;
+const MV_PENALTY_RE =
+  /color\s*coded|lyrics|jaeguchi|-\s*topic|official\s*audio|audio\s*only|karaoke|instrumental|sped\s*up|slowed|nightcore|reaction|cover|1\s*hour/i;
+
+function cleanMvSearchTitle(rawTitle) {
+  return String(rawTitle || '')
+    .replace(/[\[(]\s*(?:feat\.?|ft\.?|with|soundtrack|from\s+["']?[^)\]]+|original\s+motion\s+picture[^)\]]*|deluxe[^)\]]*|remaster[^)\]]*)[^)\]]*[\])]/gi, '')
+    .replace(/\s*-\s*(?:from\s+["']?.+|remastered.*)$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function cleanupPartialVideoFiles(trackId, quality) {
+  if (!fs.existsSync(VIDEO_DIR)) return;
+  const prefix = `vid_${trackId}_${quality}p`;
+  try {
+    for (const name of fs.readdirSync(VIDEO_DIR)) {
+      if (!name.startsWith(prefix)) continue;
+      const fullPath = path.join(VIDEO_DIR, name);
+      const isPartOrTemp =
+        name.endsWith('.part') ||
+        name.endsWith('.ytdl') ||
+        name.includes('.f') ||
+        !name.endsWith('.mp4');
+      let isZeroByte = false;
+      try {
+        isZeroByte = fs.statSync(fullPath).size === 0;
+      } catch {
+        isZeroByte = true;
+      }
+      if (isPartOrTemp || isZeroByte) {
+        fs.unlinkSync(fullPath);
+      }
+    }
+  } catch {
+    // Ignore cleanup errors on locked files.
+  }
+}
+
+async function resolveOfficialMvYoutubeId(track) {
+  const existingLocked =
+    typeof track.video_youtube_id === 'string' &&
+    /^[a-zA-Z0-9_-]{4,32}$/.test(track.video_youtube_id.trim())
+      ? track.video_youtube_id.trim()
+      : '';
+  if (existingLocked) {
+    return existingLocked;
+  }
+
+  // If user explicitly imported a non-Topic YouTube video from Discover, preserve its videoId
+  const ytImportMatch = String(track.file_url || '').match(/\/yt_([a-zA-Z0-9_-]{4,32})\.mp3$/);
+  if (ytImportMatch && !/-\s*topic/i.test(String(track.artist_name || ''))) {
+    const directId = ytImportMatch[1];
+    await run('UPDATE tracks SET video_youtube_id = ? WHERE id = ?', [directId, track.id]);
+    return directId;
+  }
+
+  const primaryArtist = String(track.artist_name || '')
+    .split(',')[0]
+    .split(/\b(?:feat|ft)\.?\b/i)[0]
+    .trim();
+  const cleanTitle = cleanMvSearchTitle(track.title || '') || String(track.title || '').trim();
+  const query = `${primaryArtist} ${cleanTitle} official music video`.trim();
+
+  const { stdout } = await execFileAsync(
+    'yt-dlp',
+    ['--flat-playlist', '--dump-json', '--no-warnings', `ytsearch5:${query}`],
+    { timeout: 25000, maxBuffer: 10 * 1024 * 1024 }
+  );
+
+  const candidates = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const entry = JSON.parse(trimmed);
+      const vid = typeof entry.id === 'string' ? entry.id.trim() : '';
+      if (!vid || !/^[a-zA-Z0-9_-]{4,32}$/.test(vid)) continue;
+
+      const dur = Number(entry.duration) || 0;
+      if (dur > 0 && (dur < 20 || dur > 1200)) continue;
+
+      const candTitle = String(entry.title || '');
+      const candChannel = String(entry.channel || entry.uploader || '');
+      const isTopic = /-\s*topic/i.test(candChannel);
+
+      let score = 0;
+      if (MV_BOOST_TITLE_RE.test(candTitle)) score += 50;
+      if (MV_BOOST_CHANNEL_RE.test(candChannel)) score += 50;
+      if (MV_PENALTY_RE.test(candTitle) || MV_PENALTY_RE.test(candChannel)) {
+        score -= 100;
+      }
+      if (primaryArtist && candTitle.toLowerCase().includes(primaryArtist.toLowerCase())) {
+        score += 10;
+      }
+      if (primaryArtist && candChannel.toLowerCase().includes(primaryArtist.toLowerCase())) {
+        score += 15;
+      }
+
+      candidates.push({ videoId: vid, score, isTopic });
+    } catch {
+      // Skip malformed NDJSON lines.
+    }
+  }
+
+  if (candidates.length === 0) {
+    throw new Error('No matching official music video found');
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  const bestNonTopic = candidates.find((c) => !c.isTopic);
+  const chosen = bestNonTopic || candidates[0];
+
+  await run('UPDATE tracks SET video_youtube_id = ? WHERE id = ?', [
+    chosen.videoId,
+    track.id,
+  ]);
+  return chosen.videoId;
+}
+
 async function performVideoFetch(track, quality = '720') {
   const q = normalizeVideoQuality(quality);
   fs.mkdirSync(VIDEO_DIR, { recursive: true });
 
-  let videoId =
-    typeof track.youtube_id === 'string' && /^[a-zA-Z0-9_-]{4,32}$/.test(track.youtube_id.trim())
-      ? track.youtube_id.trim()
-      : '';
+  const videoYoutubeId = await resolveOfficialMvYoutubeId(track);
+  const outputMp4 = path.join(VIDEO_DIR, `vid_${track.id}_${q}p.mp4`);
+  const outputTemplate = path.join(VIDEO_DIR, `vid_${track.id}_${q}p.%(ext)s`);
+  const watchUrl = `https://www.youtube.com/watch?v=${videoYoutubeId}`;
 
-  if (!videoId) {
-    const cleanArtist = cleanLyricsQuery(track.artist_name || '');
-    const cleanTitle = cleanLyricsQuery(track.title || '');
-    const query = `${cleanArtist} ${cleanTitle} official mv`.trim();
+  cleanupPartialVideoFiles(track.id, q);
 
-    const { stdout } = await execFileAsync(
+  // Attempt 1: H.264 (avc1) MP4 at requested quality with resilient player clients + IPv4
+  let downloadedOk = false;
+  try {
+    await execFileAsync(
       'yt-dlp',
-      ['--flat-playlist', '--dump-json', '--no-warnings', `ytsearch3:${query}`],
-      { timeout: 25000, maxBuffer: 10 * 1024 * 1024 }
+      [
+        '--extractor-args',
+        'youtube:player_client=android,ios,web',
+        '--force-ipv4',
+        '-f',
+        `bestvideo[height<=${q}][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=${q}][ext=mp4]+bestaudio[ext=m4a]/best[height<=${q}][ext=mp4]/best[ext=mp4]`,
+        '--merge-output-format',
+        'mp4',
+        '--no-playlist',
+        '--no-warnings',
+        '-o',
+        outputTemplate,
+        watchUrl,
+      ],
+      { timeout: 180000, maxBuffer: 10 * 1024 * 1024 }
     );
+    if (fs.existsSync(outputMp4) && fs.statSync(outputMp4).size > 0) {
+      downloadedOk = true;
+    }
+  } catch (attempt1Err) {
+    console.warn(
+      `[Video Fetch Attempt 1 failed for track ${track.id} @ ${q}p, retrying progressive fallback]:`,
+      attempt1Err?.message || attempt1Err
+    );
+  }
 
-    for (const line of stdout.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        const entry = JSON.parse(trimmed);
-        const vid = typeof entry.id === 'string' ? entry.id.trim() : '';
-        const dur = Number(entry.duration);
-        if (vid && /^[a-zA-Z0-9_-]{4,32}$/.test(vid) && (!dur || (dur >= 15 && dur <= 1200))) {
-          videoId = vid;
-          break;
-        }
-      } catch {
-        // Skip malformed NDJSON lines.
+  // Attempt 2: Automatic progressive MP4 fallback on HTTP 403 / DASH failure
+  if (!downloadedOk) {
+    cleanupPartialVideoFiles(track.id, q);
+    try {
+      await execFileAsync(
+        'yt-dlp',
+        [
+          '--extractor-args',
+          'youtube:player_client=ios,android',
+          '--force-ipv4',
+          '-f',
+          'best[height<=720][ext=mp4]/best[ext=mp4]/best',
+          '--merge-output-format',
+          'mp4',
+          '--no-playlist',
+          '--no-warnings',
+          '-o',
+          outputTemplate,
+          watchUrl,
+        ],
+        { timeout: 180000, maxBuffer: 10 * 1024 * 1024 }
+      );
+      if (fs.existsSync(outputMp4) && fs.statSync(outputMp4).size > 0) {
+        downloadedOk = true;
       }
+    } catch (attempt2Err) {
+      cleanupPartialVideoFiles(track.id, q);
+      throw new Error(
+        attempt2Err?.message || 'Video download failed after fallback retry'
+      );
     }
   }
 
-  if (!videoId) {
-    throw new Error('No matching music video found');
-  }
-
-  const outputMp4 = path.join(VIDEO_DIR, `vid_${track.id}_${q}p.mp4`);
-  const outputTemplate = path.join(VIDEO_DIR, `vid_${track.id}_${q}p.%(ext)s`);
-  const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
-
-  await execFileAsync(
-    'yt-dlp',
-    [
-      '-f',
-      `bestvideo[height<=${q}][ext=mp4]+bestaudio[ext=m4a]/best[height<=${q}][ext=mp4]/best[ext=mp4]`,
-      '--merge-output-format',
-      'mp4',
-      '--no-playlist',
-      '--no-warnings',
-      '-o',
-      outputTemplate,
-      watchUrl,
-    ],
-    { timeout: 180000, maxBuffer: 10 * 1024 * 1024 }
-  );
-
-  if (!fs.existsSync(outputMp4)) {
-    throw new Error('Video download failed: MP4 output not found');
+  if (!downloadedOk || !fs.existsSync(outputMp4) || fs.statSync(outputMp4).size === 0) {
+    cleanupPartialVideoFiles(track.id, q);
+    throw new Error('Video download failed: valid MP4 output not found');
   }
 
   const videoUrl = `/uploads/video/vid_${track.id}_${q}p.mp4`;
-  await run('UPDATE tracks SET video_url = ? WHERE id = ?', [videoUrl, track.id]);
-  return { video_url: videoUrl, quality: q, cached: false };
+  await run('UPDATE tracks SET video_url = ?, video_youtube_id = ? WHERE id = ?', [
+    videoUrl,
+    videoYoutubeId,
+    track.id,
+  ]);
+  return {
+    video_url: videoUrl,
+    quality: q,
+    video_youtube_id: videoYoutubeId,
+    cached: false,
+  };
 }
 
 router.post('/tracks/:id/fetch-video', async (req, res) => {
   try {
     const quality = normalizeVideoQuality(req.body?.quality || req.query?.quality);
     const track = await get(
-      `SELECT t.id, t.title, t.video_url, t.youtube_id, ar.name AS artist_name
+      `SELECT t.id, t.title, t.file_url, t.video_url, t.video_youtube_id,
+              COALESCE(NULLIF(ar.name, ''), t.artist_credit) AS artist_name
        FROM tracks t
        LEFT JOIN artists ar ON ar.id = t.artist_id
        WHERE t.id = ?`,
@@ -591,12 +738,21 @@ router.post('/tracks/:id/fetch-video', async (req, res) => {
 
     const expectedFileName = `vid_${track.id}_${quality}p.mp4`;
     const expectedDiskPath = path.join(VIDEO_DIR, expectedFileName);
-    if (fs.existsSync(expectedDiskPath)) {
+    if (
+      track.video_youtube_id &&
+      fs.existsSync(expectedDiskPath) &&
+      fs.statSync(expectedDiskPath).size > 0
+    ) {
       const videoUrl = `/uploads/video/${expectedFileName}`;
       if (track.video_url !== videoUrl) {
         await run('UPDATE tracks SET video_url = ? WHERE id = ?', [videoUrl, track.id]);
       }
-      return res.json({ video_url: videoUrl, quality, cached: true });
+      return res.json({
+        video_url: videoUrl,
+        quality,
+        video_youtube_id: track.video_youtube_id,
+        cached: true,
+      });
     }
 
     const lockKey = `${track.id}:${quality}`;

@@ -225,6 +225,11 @@ export const api = {
       `/api/spotify/playlists/${encodeURIComponent(spotifyId)}`
     ),
 
+  getChartPlaylist: (chartId: string) =>
+    request<SpotifyPlaylistDetailResponse>(
+      `/api/spotify/charts/${encodeURIComponent(chartId)}`
+    ),
+
   playSpotifyTrack: (item: SpotifyTrackItem & { album_id?: number }) =>
     request<{ track: Track; cached: boolean }>('/api/spotify/play', {
       method: 'POST',

@@ -1,4 +1,5 @@
 const { execFile } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { promisify } = require('util');
@@ -13,6 +14,7 @@ const {
 } = require('../db');
 const { optionalAuth } = require('../middleware/auth');
 const {
+  getChartPlaylistDetail,
   getCredentials,
   getPersonalizedHomeFeed,
   getSpotifyAlbumDetail,
@@ -80,7 +82,7 @@ router.get('/home-feed', optionalAuth, async (req, res) => {
       topHits: [],
       recommendedMixes: [],
       popularArtists: [],
-      globalTopHits: [],
+      chartPlaylists: [],
       communityPlaylists: [],
     });
   }
@@ -116,23 +118,41 @@ router.post('/ensure-track', optionalAuth, async (req, res) => {
     const remoteCover = String(payload.cover_url || '').trim();
     const durationSec = Math.max(0, Math.round(Number(payload.duration_sec) || 0));
 
-    const existing = await get(
-      `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
-              t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
-              t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.artist_credit, t.created_at,
-              COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
-              ar.name AS primary_artist_name,
-              al.title AS album_title,
-              CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
-       FROM tracks t
-       LEFT JOIN artists ar ON ar.id = t.artist_id
-       LEFT JOIN albums al ON al.id = t.album_id
-       LEFT JOIN user_likes ul ON ul.track_id = t.id AND ul.user_id = ?
-       WHERE (? != '' AND t.spotify_id = ?)
-          OR (t.title = ? COLLATE NOCASE AND (ar.name = ? COLLATE NOCASE OR t.artist_credit = ? COLLATE NOCASE))
-       LIMIT 1`,
-      [userId, spotifyId, spotifyId, title, primaryArtistName, fullArtistCredit]
-    );
+    const existing =
+      spotifyId && spotifyId.trim().length > 0
+        ? await get(
+            `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
+                    t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+                    t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.artist_credit, t.created_at,
+                    COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
+                    ar.name AS primary_artist_name,
+                    al.title AS album_title,
+                    CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
+             FROM tracks t
+             LEFT JOIN artists ar ON ar.id = t.artist_id
+             LEFT JOIN albums al ON al.id = t.album_id
+             LEFT JOIN user_likes ul ON ul.track_id = t.id AND ul.user_id = ?
+             WHERE t.spotify_id = ?
+                OR (LOWER(t.title) = LOWER(?) AND LOWER(ar.name) = LOWER(?))
+             LIMIT 1`,
+            [userId, spotifyId, title, primaryArtistName]
+          )
+        : await get(
+            `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
+                    t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+                    t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.artist_credit, t.created_at,
+                    COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
+                    ar.name AS primary_artist_name,
+                    al.title AS album_title,
+                    CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
+             FROM tracks t
+             LEFT JOIN artists ar ON ar.id = t.artist_id
+             LEFT JOIN albums al ON al.id = t.album_id
+             LEFT JOIN user_likes ul ON ul.track_id = t.id AND ul.user_id = ?
+             WHERE LOWER(t.title) = LOWER(?) AND LOWER(ar.name) = LOWER(?)
+             LIMIT 1`,
+            [userId, title, primaryArtistName]
+          );
 
     if (existing) {
       return res.json({
@@ -350,6 +370,17 @@ router.get('/playlists/:spotifyId', async (req, res) => {
   }
 });
 
+router.get('/charts/:chartId', async (req, res) => {
+  try {
+    const data = await getChartPlaylistDetail(req.params.chartId);
+    const tracks = await annotateSpotifyTracksCacheStatus(data.tracks);
+    return res.json({ ...data, tracks });
+  } catch (err) {
+    console.error('Chart playlist error:', err.message);
+    return res.status(404).json({ error: 'Failed to load chart playlist' });
+  }
+});
+
 async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
   const spotifyId = sanitizeSpotifyId(payload.spotify_id);
   const title = String(payload.title || '').trim() || 'Untitled Track';
@@ -359,23 +390,43 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
   const remoteCover = String(payload.cover_url || '').trim();
   const fallbackDuration = Math.max(0, Math.round(Number(payload.duration_sec) || 0));
 
-  const existing = await get(
-    `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
-            t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
-            t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.artist_credit, t.created_at,
-            COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
-            ar.name AS primary_artist_name,
-            al.title AS album_title,
-            CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
-     FROM tracks t
-     LEFT JOIN artists ar ON ar.id = t.artist_id
-     LEFT JOIN albums al ON al.id = t.album_id
-     LEFT JOIN user_likes ul ON ul.track_id = t.id AND ul.user_id = ?
-     WHERE (? != '' AND t.spotify_id = ?)
-        OR (t.title = ? COLLATE NOCASE AND (ar.name = ? COLLATE NOCASE OR t.artist_credit = ? COLLATE NOCASE))
-     LIMIT 1`,
-    [userId, spotifyId, spotifyId, title, primaryArtistName, fullArtistCredit]
-  );
+  const existing =
+    spotifyId && spotifyId.trim().length > 0
+      ? await get(
+          `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
+                  t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+                  t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.artist_credit, t.created_at,
+                  COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
+                  ar.name AS primary_artist_name,
+                  al.title AS album_title,
+                  CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
+           FROM tracks t
+           LEFT JOIN artists ar ON ar.id = t.artist_id
+           LEFT JOIN albums al ON al.id = t.album_id
+           LEFT JOIN user_likes ul ON ul.track_id = t.id AND ul.user_id = ?
+           WHERE (t.spotify_id = ? OR (LOWER(t.title) = LOWER(?) AND LOWER(ar.name) = LOWER(?)))
+             AND t.is_preview = 0
+           LIMIT 1`,
+          [userId, spotifyId, title, primaryArtistName]
+        )
+      : await get(
+          `SELECT t.id, t.title, t.artist_id, t.album_id, t.file_url, t.cover_url,
+                  t.canvas_gif_url, t.duration_sec, t.genre, t.lyrics, t.play_count,
+                  t.is_preview, t.youtube_id, t.spotify_id, t.video_url, t.artist_credit, t.created_at,
+                  COALESCE(NULLIF(t.artist_credit, ''), ar.name) AS artist_name,
+                  ar.name AS primary_artist_name,
+                  al.title AS album_title,
+                  CASE WHEN ul.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_liked
+           FROM tracks t
+           LEFT JOIN artists ar ON ar.id = t.artist_id
+           LEFT JOIN albums al ON al.id = t.album_id
+           LEFT JOIN user_likes ul ON ul.track_id = t.id AND ul.user_id = ?
+           WHERE LOWER(t.title) = LOWER(?)
+             AND LOWER(ar.name) = LOWER(?)
+             AND t.is_preview = 0
+           LIMIT 1`,
+          [userId, title, primaryArtistName]
+        );
 
   if (existing && existing.file_url && Number(existing.is_preview) === 0) {
     const rel = existing.file_url.replace(/^\/+/, '').replace(/^uploads[\\/]/, '');
@@ -396,7 +447,11 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
   }
 
   fs.mkdirSync(AUDIO_DIR, { recursive: true });
-  const fileKey = spotifyId || `${Date.now()}`;
+  const md5Hash = crypto
+    .createHash('md5')
+    .update(`${primaryArtistName.toLowerCase()}::${title.toLowerCase()}`)
+    .digest('hex');
+  const fileKey = spotifyId && spotifyId.trim().length > 0 ? spotifyId : md5Hash;
   const query = `${primaryArtistName} ${title} audio`.trim();
 
   const { stdout } = await execFileAsync(

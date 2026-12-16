@@ -609,7 +609,8 @@ export function App() {
           />
         ) : currentView.type === 'spotify-artist' ||
           currentView.type === 'spotify-album' ||
-          currentView.type === 'spotify-playlist' ? (
+          currentView.type === 'spotify-playlist' ||
+          currentView.type === 'spotify-chart' ? (
           <SpotifyDetailView
             route={currentView}
             onNavigate={navigateTo}

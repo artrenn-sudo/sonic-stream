@@ -16,6 +16,7 @@ import {
   Play,
   Repeat,
   Repeat1,
+  RotateCcw,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -23,6 +24,7 @@ import {
   Sparkles,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { api, resolveMediaUrl } from '../api/client';
 import { usePlayer } from '../context/PlayerContext';
@@ -85,6 +87,9 @@ export function ExpandedPlayerOverlay({
     setQueueOpen,
     switchMediaMode,
     changeVideoQuality,
+    retryVideoFetch,
+    clearVideoError,
+    reportVideoPlaybackError,
     registerVideoElement,
     togglePlay,
     seek,
@@ -515,14 +520,42 @@ export function ExpandedPlayerOverlay({
                           Loading Official Music Video...
                         </span>
                       </div>
+                    ) : !currentTrack.video_url ? (
+                      <div className="flex flex-col items-center gap-3 px-6 text-center max-w-md">
+                        <p className="text-xs font-semibold text-red-300">
+                          {videoError || 'Official Music Video could not be loaded.'}
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={retryVideoFetch}
+                            className="h-8 px-3.5 rounded-full bg-[#1DB954] text-black text-xs font-bold flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Retry</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => switchMediaMode('audio')}
+                            className="h-8 px-3.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
+                          >
+                            Switch to Audio
+                          </button>
+                        </div>
+                      </div>
                     ) : (
                       <>
                         <video
                           key={currentTrack.id}
                           ref={registerVideoElement}
-                          src={resolveMediaUrl(currentTrack.video_url || '')}
+                          src={resolveMediaUrl(currentTrack.video_url)}
                           playsInline
                           onClick={togglePlay}
+                          onError={() =>
+                            reportVideoPlaybackError(
+                              'Video stream encountered a playback error. Try Retry or another resolution.'
+                            )
+                          }
                           className="w-full h-full object-contain cursor-pointer"
                         />
 
@@ -771,9 +804,34 @@ export function ExpandedPlayerOverlay({
                 </div>
 
                 {videoError && (
-                  <p className="mt-2 text-xs text-red-300 bg-red-500/10 px-3 py-1.5 rounded-full">
-                    {videoError}
-                  </p>
+                  <div className="mt-2.5 flex items-center gap-2.5 flex-wrap justify-center bg-red-500/15 border border-red-500/30 px-3.5 py-2 rounded-xl max-w-xl">
+                    <span className="text-xs text-red-200">{videoError}</span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={retryVideoFetch}
+                        className="h-6 px-2.5 rounded-full bg-[#1DB954] text-black text-[11px] font-bold flex items-center gap-1 hover:opacity-90 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Retry</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => switchMediaMode('audio')}
+                        className="h-6 px-2.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        Switch to Audio
+                      </button>
+                      <button
+                        type="button"
+                        onClick={clearVideoError}
+                        title="Dismiss"
+                        className="w-6 h-6 rounded-full hover:bg-white/15 text-neutral-300 flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
 

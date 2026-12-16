@@ -27,11 +27,18 @@ import {
   type UnifiedArtistRelease,
 } from './ArtistProfileSection';
 import { ClickableArtists } from './ClickableArtists';
+import { PlaylistCover } from './PlaylistCover';
 
 interface SpotifyDetailViewProps {
   route: Extract<
     RouteView,
-    { type: 'spotify-artist' | 'spotify-album' | 'spotify-playlist' }
+    {
+      type:
+        | 'spotify-artist'
+        | 'spotify-album'
+        | 'spotify-playlist'
+        | 'spotify-chart';
+    }
   >;
   onNavigate: (view: RouteView) => void;
   onPlayTrack: (track: Track, contextList?: Track[], contextLabel?: string) => void;
@@ -46,6 +53,16 @@ function formatDuration(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
+function getSpotifyItemKey(item: SpotifyTrackItem): string {
+  const spId = String(item.spotify_id || '').trim();
+  if (spId) return spId;
+  return `meta:${String(item.artist_name || '').trim().toLowerCase()}::${String(
+    item.title || ''
+  )
+    .trim()
+    .toLowerCase()}`;
+}
+
 function toContextTrack(
   item: SpotifyTrackItem,
   idx: number,
@@ -53,7 +70,8 @@ function toContextTrack(
   resolvedMap?: Map<string, Track>,
   cachedIds?: Set<string>
 ): Track {
-  const cached = resolvedMap?.get(item.spotify_id);
+  const key = getSpotifyItemKey(item);
+  const cached = resolvedMap?.get(key);
   if (cached) return cached;
   return {
     id: item.local_track_id && item.local_track_id > 0 ? item.local_track_id : -(5000 + idx),
@@ -69,11 +87,11 @@ function toContextTrack(
     play_count: Number(item.play_count) || 0,
     popularity: Number(item.popularity) || 0,
     is_preview: 0,
-    spotify_id: item.spotify_id,
+    spotify_id: item.spotify_id || '',
     artist_name: item.artist_name,
     album_title: item.album_title || fallbackAlbum?.title || 'Single',
     is_liked: false,
-    is_cached: Boolean(item.is_cached || cachedIds?.has(item.spotify_id)),
+    is_cached: Boolean(item.is_cached || cachedIds?.has(key)),
   };
 }
 
@@ -133,7 +151,7 @@ export function SpotifyDetailView({
           setArtistData(res);
           const initialCached = new Set<string>();
           for (const t of res.topTracks) {
-            if (t.is_cached) initialCached.add(t.spotify_id);
+            if (t.is_cached) initialCached.add(getSpotifyItemKey(t));
           }
           setCachedSpotifyIds(initialCached);
         })
@@ -153,13 +171,33 @@ export function SpotifyDetailView({
           setPlaylistData(res);
           const initialCached = new Set<string>();
           for (const t of res.tracks) {
-            if (t.is_cached) initialCached.add(t.spotify_id);
+            if (t.is_cached) initialCached.add(getSpotifyItemKey(t));
           }
           setCachedSpotifyIds(initialCached);
         })
         .catch((err: unknown) => {
           if (active) {
             setError(err instanceof Error ? err.message : 'Failed to load Spotify playlist');
+          }
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    } else if (route.type === 'spotify-chart') {
+      api
+        .getChartPlaylist(route.chartId)
+        .then((res) => {
+          if (!active) return;
+          setPlaylistData(res);
+          const initialCached = new Set<string>();
+          for (const t of res.tracks) {
+            if (t.is_cached) initialCached.add(getSpotifyItemKey(t));
+          }
+          setCachedSpotifyIds(initialCached);
+        })
+        .catch((err: unknown) => {
+          if (active) {
+            setError(err instanceof Error ? err.message : 'Failed to load chart playlist');
           }
         })
         .finally(() => {
@@ -173,7 +211,7 @@ export function SpotifyDetailView({
           setAlbumData(res);
           const initialCached = new Set<string>();
           for (const t of res.tracks) {
-            if (t.is_cached) initialCached.add(t.spotify_id);
+            if (t.is_cached) initialCached.add(getSpotifyItemKey(t));
           }
           setCachedSpotifyIds(initialCached);
         })
@@ -199,7 +237,8 @@ export function SpotifyDetailView({
     fallbackAlbum?: SpotifyAlbumItem
   ) => {
     if (loadingTrackId) return;
-    setLoadingTrackId(item.spotify_id);
+    const itemKey = getSpotifyItemKey(item);
+    setLoadingTrackId(itemKey);
     try {
       const { track } = await api.playSpotifyTrack({
         ...item,
@@ -207,17 +246,17 @@ export function SpotifyDetailView({
         album_title: item.album_title || fallbackAlbum?.title || 'Single',
       });
       const nextMap = new Map(resolvedTracksMap);
-      nextMap.set(item.spotify_id, track);
+      nextMap.set(itemKey, track);
       setResolvedTracksMap(nextMap);
       setCachedSpotifyIds((prev) => {
         const next = new Set(prev);
-        next.add(item.spotify_id);
+        next.add(itemKey);
         return next;
       });
-      syncCachedTrack(track, item.spotify_id);
+      syncCachedTrack(track, item.spotify_id || undefined);
 
       const contextTracks = list.map((tr, idx) =>
-        tr.spotify_id === item.spotify_id
+        getSpotifyItemKey(tr) === itemKey
           ? track
           : toContextTrack(tr, idx, fallbackAlbum, nextMap, cachedSpotifyIds)
       );
@@ -236,6 +275,7 @@ export function SpotifyDetailView({
         kind: 'album' as const,
         title: albumData.album.title,
         coverUrl: albumData.album.cover_url,
+        previewCovers: [] as string[],
         badge: albumData.album.release_label || 'Album',
         artistName: albumData.album.artist_name,
         artistSpotifyId: albumData.album.artist_spotify_id,
@@ -245,12 +285,16 @@ export function SpotifyDetailView({
         tracks: albumData.tracks,
       };
     }
-    if (route.type === 'spotify-playlist' && playlistData) {
+    if (
+      (route.type === 'spotify-playlist' || route.type === 'spotify-chart') &&
+      playlistData
+    ) {
       return {
         kind: 'playlist' as const,
         title: playlistData.playlist.title,
         coverUrl: playlistData.playlist.cover_url,
-        badge: 'Public Playlist',
+        previewCovers: playlistData.playlist.preview_covers || [],
+        badge: route.type === 'spotify-chart' ? 'Daily Chart' : 'Public Playlist',
         artistName: playlistData.playlist.owner_name,
         artistSpotifyId: '',
         releaseYear: null,
@@ -265,14 +309,14 @@ export function SpotifyDetailView({
   const allCollectionCached = useMemo(() => {
     if (!activeCollection || activeCollection.tracks.length === 0) return false;
     return activeCollection.tracks.every(
-      (t) => t.is_cached || cachedSpotifyIds.has(t.spotify_id)
+      (t) => t.is_cached || cachedSpotifyIds.has(getSpotifyItemKey(t))
     );
   }, [activeCollection, cachedSpotifyIds]);
 
   const handleDownloadEntireCollection = async () => {
     if (!activeCollection || albumDownloading || allCollectionCached) return;
     const uncached = activeCollection.tracks.filter(
-      (t) => !t.is_cached && !cachedSpotifyIds.has(t.spotify_id)
+      (t) => !t.is_cached && !cachedSpotifyIds.has(getSpotifyItemKey(t))
     );
     if (uncached.length === 0) return;
 
@@ -287,6 +331,7 @@ export function SpotifyDetailView({
       while (cursor < uncached.length) {
         const current = uncached[cursor++];
         if (!current) break;
+        const currentKey = getSpotifyItemKey(current);
         try {
           const { track } = await api.playSpotifyTrack({
             ...current,
@@ -295,15 +340,15 @@ export function SpotifyDetailView({
           });
           setCachedSpotifyIds((prev) => {
             const next = new Set(prev);
-            next.add(current.spotify_id);
+            next.add(currentKey);
             return next;
           });
           setResolvedTracksMap((prev) => {
             const next = new Map(prev);
-            next.set(current.spotify_id, track);
+            next.set(currentKey, track);
             return next;
           });
-          syncCachedTrack(track, current.spotify_id);
+          syncCachedTrack(track, current.spotify_id || undefined);
         } catch {
           // Continue caching remaining tracks even if one fails.
         } finally {
@@ -430,6 +475,7 @@ export function SpotifyDetailView({
       kind,
       title,
       coverUrl,
+      previewCovers,
       badge,
       artistName,
       artistSpotifyId,
@@ -439,6 +485,7 @@ export function SpotifyDetailView({
       tracks,
     } = activeCollection;
     const firstTrack = tracks[0];
+    const firstTrackKey = firstTrack ? getSpotifyItemKey(firstTrack) : '';
     const mappedContextTracks = tracks.map((tr, idx) =>
       toContextTrack(tr, idx, fallbackAlbum, resolvedTracksMap, cachedSpotifyIds)
     );
@@ -451,17 +498,27 @@ export function SpotifyDetailView({
       <main className="flex-1 min-w-0 bg-[#121212] rounded-lg overflow-y-auto dark-scrollbar relative">
         <div className="px-6 pt-8 pb-6 bg-gradient-to-b from-[#1e3264]/45 via-[#121212]/75 to-transparent">
           <div className="flex flex-col sm:flex-row items-start sm:items-end gap-6">
-            <div className="w-44 h-44 rounded-md overflow-hidden bg-[#282828] shadow-[0_8px_24px_rgba(0,0,0,0.5)] shrink-0 flex items-center justify-center">
-              {coverUrl ? (
-                <img
-                  src={coverUrl}
-                  alt={title}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <Disc3 className="w-16 h-16 text-white/70" />
-              )}
-            </div>
+            {kind === 'playlist' && previewCovers.length >= 2 ? (
+              <PlaylistCover
+                coverUrl={coverUrl}
+                previewCovers={previewCovers}
+                alt={title}
+                className="w-44 h-44 rounded-md shadow-[0_8px_24px_rgba(0,0,0,0.5)]"
+                iconClassName="w-16 h-16 text-white/70"
+              />
+            ) : (
+              <div className="w-44 h-44 rounded-md overflow-hidden bg-[#282828] shadow-[0_8px_24px_rgba(0,0,0,0.5)] shrink-0 flex items-center justify-center">
+                {coverUrl ? (
+                  <img
+                    src={coverUrl}
+                    alt={title}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <Disc3 className="w-16 h-16 text-white/70" />
+                )}
+              </div>
+            )}
 
             <div className="min-w-0 flex-1 space-y-2">
               <p className="text-xs font-bold uppercase tracking-wider text-neutral-300">
@@ -506,7 +563,7 @@ export function SpotifyDetailView({
                 }`}
                 style={{ backgroundColor: 'var(--accent-color)' }}
               >
-                {loadingTrackId === firstTrack.spotify_id ? (
+                {loadingTrackId === firstTrackKey ? (
                   <Loader2 className="w-5 h-5 animate-spin text-black" />
                 ) : (
                   <Play className="w-5 h-5 fill-black ml-0.5" />
@@ -602,13 +659,19 @@ export function SpotifyDetailView({
 
           <div className="space-y-0.5">
             {tracks.map((item, idx) => {
+              const itemKey = getSpotifyItemKey(item);
               const isRowLoading =
-                loadingTrackId === item.spotify_id ||
-                loadingSpotifyId === item.spotify_id;
+                loadingTrackId === itemKey ||
+                loadingSpotifyId === itemKey ||
+                Boolean(item.spotify_id && loadingSpotifyId === item.spotify_id);
               const isCached =
-                Boolean(item.is_cached) || cachedSpotifyIds.has(item.spotify_id);
+                Boolean(item.is_cached) || cachedSpotifyIds.has(itemKey);
               const isActive =
-                currentTrack?.spotify_id === item.spotify_id ||
+                Boolean(
+                  item.spotify_id &&
+                    currentTrack?.spotify_id &&
+                    currentTrack.spotify_id === item.spotify_id
+                ) ||
                 (currentTrack?.title.toLowerCase() === item.title.toLowerCase() &&
                   (currentTrack?.artist_name || '').toLowerCase() ===
                     item.artist_name.toLowerCase());
@@ -622,7 +685,7 @@ export function SpotifyDetailView({
                   : null;
 
               return (
-                <div key={`${item.spotify_id}-${idx}`}>
+                <div key={`${itemKey}-${idx}`}>
                   <div
                     onClick={() =>
                       handlePlaySpotifyItem(item, tracks, title, fallbackAlbum)

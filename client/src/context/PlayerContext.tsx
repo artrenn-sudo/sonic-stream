@@ -191,6 +191,9 @@ interface PlayerContextValue {
   dismissPreviewNotice: () => void;
   switchMediaMode: (mode: MediaMode) => void;
   changeVideoQuality: (quality: '360' | '480' | '720' | '1080') => void;
+  retryVideoFetch: () => void;
+  clearVideoError: () => void;
+  reportVideoPlaybackError: (msg?: string) => void;
   registerVideoElement: (el: HTMLVideoElement | null) => void;
   playNextInQueue: (track: Track) => void;
   addToQueue: (track: Track) => void;
@@ -222,8 +225,27 @@ const PlayerContext = createContext<PlayerContextValue | null>(null);
 
 function tracksMatch(a: Track, b: Track, spotifyId?: string): boolean {
   if (a.id > 0 && b.id > 0 && a.id === b.id) return true;
-  if (spotifyId && a.spotify_id === spotifyId) return true;
-  if (a.spotify_id && b.spotify_id && a.spotify_id === b.spotify_id) return true;
+  const cleanSp = spotifyId?.trim();
+  if (cleanSp && a.spotify_id && a.spotify_id.trim() === cleanSp) return true;
+  if (
+    a.spotify_id &&
+    a.spotify_id.trim() &&
+    b.spotify_id &&
+    a.spotify_id.trim() === b.spotify_id.trim()
+  ) {
+    return true;
+  }
+  if ((a.id <= 0 || b.id <= 0) && a.title && b.title) {
+    return (
+      a.title.trim().toLowerCase() === b.title.trim().toLowerCase() &&
+      String(a.artist_name || '')
+        .trim()
+        .toLowerCase() ===
+        String(b.artist_name || '')
+          .trim()
+          .toLowerCase()
+    );
+  }
   return false;
 }
 
@@ -529,11 +551,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const prefetchTrackIfNeeded = useCallback(
     (candidate: Track | null) => {
-      if (!candidate || candidate.file_url || !candidate.spotify_id) return;
-      const spId = candidate.spotify_id;
-      if (prefetchingSpotifyIdsRef.current.has(spId)) return;
+      if (!candidate || candidate.file_url || (!candidate.spotify_id && !candidate.title)) {
+        return;
+      }
+      const spId = (candidate.spotify_id || '').trim();
+      const cacheKey =
+        spId ||
+        `meta:${String(candidate.artist_name || '')
+          .trim()
+          .toLowerCase()}::${candidate.title.trim().toLowerCase()}`;
+      if (prefetchingSpotifyIdsRef.current.has(cacheKey)) return;
 
-      prefetchingSpotifyIdsRef.current.add(spId);
+      prefetchingSpotifyIdsRef.current.add(cacheKey);
       api
         .playSpotifyTrack({
           spotify_id: spId,
@@ -547,11 +576,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           album_id: candidate.album_id || undefined,
         })
         .then(({ track: resolved }) => {
-          syncCachedTrack(resolved, spId);
+          syncCachedTrack(resolved, spId || undefined);
         })
         .catch(() => {})
         .finally(() => {
-          prefetchingSpotifyIdsRef.current.delete(spId);
+          prefetchingSpotifyIdsRef.current.delete(cacheKey);
         });
     },
     [syncCachedTrack]
@@ -575,10 +604,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (!activeAudio) return;
       ensureAudioGraph();
 
-      // Auto-stream uncached Spotify-hydrated tracks on demand
-      if (!track.file_url && track.spotify_id) {
-        const targetSpId = track.spotify_id;
-        setLoadingSpotifyId(targetSpId);
+      // Auto-stream uncached Spotify or Chart tracks on demand
+      if (!track.file_url && (track.spotify_id || track.title)) {
+        const targetSpId = (track.spotify_id || '').trim();
+        const loadingKey =
+          targetSpId ||
+          `meta:${String(track.artist_name || '')
+            .trim()
+            .toLowerCase()}::${track.title.trim().toLowerCase()}`;
+        setLoadingSpotifyId(loadingKey);
         pauseAllAudioDecks();
         setCurrentTrack(track);
         setCurrentTime(0);
@@ -598,7 +632,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             album_id: track.album_id || undefined,
           })
           .then(({ track: resolved }) => {
-            syncCachedTrack(resolved, targetSpId);
+            syncCachedTrack(resolved, targetSpId || undefined);
             if (loadTokenRef.current !== token) return;
 
             if (mediaModeRef.current === 'video') {
@@ -1434,18 +1468,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         })
         .catch((err: unknown) => {
           setVideoError(err instanceof Error ? err.message : 'Unable to load music video');
-          if (mediaModeRef.current === 'video') {
-            // Fall back cleanly to audio at the captured timestamp
-            mediaModeRef.current = 'audio';
-            setMediaModeState('audio');
-            const deck = getActiveAudio();
-            if (deck) {
-              deck.currentTime = Math.max(0, capturedTime);
-              if (capturedWasPlaying) {
-                deck.play().then(() => setIsPlaying(true)).catch(() => {});
-              }
-            }
-          }
         })
         .finally(() => {
           setVideoLoading(false);
@@ -1466,6 +1488,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           : stateRef.current.currentTime;
       const capturedWasPlaying = vid ? !vid.paused && !vid.ended : stateRef.current.isPlaying;
 
+      mediaModeRef.current = 'video';
+      setMediaModeState('video');
       setVideoQuality(quality);
       setVideoError(null);
       setVideoLoading(true);
@@ -1476,28 +1500,50 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       };
 
       const requestTrackId = active.id;
-      api
-        .fetchTrackVideo(requestTrackId, quality)
-        .then(({ video_url }) => {
-          setCurrentTrack((prev) =>
-            prev && prev.id === requestTrackId ? { ...prev, video_url } : prev
-          );
-          setUserQueue((prev) =>
-            prev.map((t) => (t.id === requestTrackId ? { ...t, video_url } : t))
-          );
-          setContextQueue((prev) =>
-            prev.map((t) => (t.id === requestTrackId ? { ...t, video_url } : t))
-          );
-        })
-        .catch((err: unknown) => {
-          setVideoError(err instanceof Error ? err.message : 'Unable to switch resolution');
-        })
-        .finally(() => {
-          setVideoLoading(false);
-        });
+      try {
+        api
+          .fetchTrackVideo(requestTrackId, quality)
+          .then(({ video_url }) => {
+            setCurrentTrack((prev) =>
+              prev && prev.id === requestTrackId ? { ...prev, video_url } : prev
+            );
+            setUserQueue((prev) =>
+              prev.map((t) => (t.id === requestTrackId ? { ...t, video_url } : t))
+            );
+            setContextQueue((prev) =>
+              prev.map((t) => (t.id === requestTrackId ? { ...t, video_url } : t))
+            );
+          })
+          .catch((err: unknown) => {
+            setVideoError(
+              err instanceof Error
+                ? err.message
+                : `Unable to switch resolution to ${quality}p`
+            );
+          })
+          .finally(() => {
+            setVideoLoading(false);
+          });
+      } catch (err: unknown) {
+        setVideoLoading(false);
+        setVideoError(err instanceof Error ? err.message : 'Video switch error');
+      }
     },
     []
   );
+
+  const retryVideoFetch = useCallback(() => {
+    changeVideoQuality(videoQuality);
+  }, [changeVideoQuality, videoQuality]);
+
+  const clearVideoError = useCallback(() => {
+    setVideoError(null);
+  }, []);
+
+  const reportVideoPlaybackError = useCallback((msg?: string) => {
+    setVideoLoading(false);
+    setVideoError(msg || 'Video stream failed to decode or load.');
+  }, []);
 
   const registerVideoElement = useCallback(
     (el: HTMLVideoElement | null) => {
@@ -1926,6 +1972,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         dismissPreviewNotice,
         switchMediaMode,
         changeVideoQuality,
+        retryVideoFetch,
+        clearVideoError,
+        reportVideoPlaybackError,
         registerVideoElement,
         playNextInQueue,
         addToQueue,

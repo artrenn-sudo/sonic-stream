@@ -120,10 +120,12 @@ export interface SpotifyAlbumItem {
 }
 
 export interface SpotifyPlaylistItem {
+  id?: string;
   spotify_id: string;
   title: string;
   description?: string;
   cover_url: string;
+  preview_covers?: string[];
   owner_name: string;
   track_count: number;
 }
@@ -177,6 +179,7 @@ export interface SpotifyHomeFeedResponse {
   topHits: SpotifyTrackItem[];
   recommendedMixes: SpotifyAlbumItem[];
   popularArtists: SpotifyArtistItem[];
+  chartPlaylists?: SpotifyPlaylistItem[];
   globalTopHits?: SpotifyTrackItem[];
   communityPlaylists?: SpotifyPlaylistItem[];
 }
@@ -261,6 +264,7 @@ export type RouteView =
   | { type: 'spotify-artist'; spotifyId: string }
   | { type: 'spotify-album'; spotifyId: string }
   | { type: 'spotify-playlist'; spotifyId: string }
+  | { type: 'spotify-chart'; chartId: string }
   | { type: 'likes' }
   | { type: 'lyrics' }
   | { type: 'profile' };

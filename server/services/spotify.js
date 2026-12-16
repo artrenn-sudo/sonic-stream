@@ -47,6 +47,8 @@ const artistProfileCache = new Map();
 const ARTIST_CACHE_TTL_MS = 10 * 60 * 1000;
 const homeFeedCache = new Map();
 const HOME_FEED_TTL_MS = 5 * 60 * 1000;
+const chartCache = new Map();
+const CHART_CACHE_TTL_MS = 15 * 60 * 1000;
 const monthlyListenersCache = new Map();
 const MONTHLY_LISTENERS_TTL_MS = 6 * 60 * 60 * 1000;
 
@@ -262,15 +264,154 @@ async function searchSpotify(query, limit = 8) {
   };
 }
 
-async function getSpotifyPlaylistDetail(spotifyId) {
-  const raw = await spotifyGet(`/playlists/${encodeURIComponent(spotifyId)}?market=US`);
-  const playlist = mapSpotifyPlaylist(raw);
-  const items = Array.isArray(raw.tracks?.items) ? raw.tracks.items : [];
-  const tracks = items
-    .map((entry) => entry?.track)
+async function fetchSpotifyPlaylistViaEmbed(spotifyId) {
+  const cleanId = String(spotifyId || '').trim();
+  if (!cleanId) return null;
+
+  try {
+    const res = await fetch(
+      `https://open.spotify.com/embed/playlist/${encodeURIComponent(cleanId)}`,
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        signal: AbortSignal.timeout(3500),
+      }
+    );
+    if (!res.ok) return null;
+    const html = await res.text();
+    const scriptMatch = html.match(
+      /<script[^>]+id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/i
+    );
+    if (!scriptMatch || !scriptMatch[1]) return null;
+
+    const nextData = JSON.parse(scriptMatch[1]);
+    const entity = nextData?.props?.pageProps?.state?.data?.entity;
+    if (!entity) return null;
+
+    const coverSources =
+      entity.coverArt?.sources || entity.visualIdentity?.image || [];
+    const coverUrl =
+      (Array.isArray(coverSources) && coverSources[0]?.url) || '';
+    const title = entity.name || entity.title || 'Public Playlist';
+    const ownerName =
+      (Array.isArray(entity.authors) && entity.authors[0]?.name) ||
+      (typeof entity.subtitle === 'string' && entity.subtitle.trim()) ||
+      'Spotify';
+
+    const rawList = Array.isArray(entity.trackList) ? entity.trackList : [];
+    const tracks = rawList
+      .filter((item) => item && (item.title || item.uri))
+      .map((item) => {
+        const uri = String(item.uri || '');
+        const uriMatch = uri.match(/spotify:track:([a-zA-Z0-9]{10,40})/);
+        const trackSpId = uriMatch ? uriMatch[1] : '';
+        const artistName = String(item.subtitle || 'Artist')
+          .replace(/\u00a0/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        return {
+          spotify_id: trackSpId,
+          title: String(item.title || 'Untitled').trim(),
+          artist_name: artistName || 'Artist',
+          artist_spotify_id: '',
+          album_title: title,
+          album_spotify_id: '',
+          cover_url: coverUrl,
+          duration_sec: Math.max(0, Math.round((Number(item.duration) || 0) / 1000)),
+          popularity: 0,
+        };
+      });
+
+    return {
+      playlist: {
+        spotify_id: cleanId,
+        title,
+        description: '',
+        cover_url: coverUrl,
+        owner_name: ownerName,
+        track_count: tracks.length,
+      },
+      tracks,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function extractPlaylistTracksFromItems(items, fallbackCover = '') {
+  if (!Array.isArray(items)) return [];
+  return items
+    .map((entry) => entry?.track || entry?.item || null)
     .filter((tr) => tr && tr.id && (!tr.type || tr.type === 'track'))
-    .map((tr) => mapSpotifyTrack(tr));
-  return { playlist, tracks };
+    .map((tr) => {
+      const mapped = mapSpotifyTrack(tr);
+      if (!mapped.cover_url && fallbackCover) {
+        mapped.cover_url = fallbackCover;
+      }
+      return mapped;
+    });
+}
+
+async function getSpotifyPlaylistDetail(spotifyId) {
+  const cleanId = String(spotifyId || '').trim();
+  let restPlaylist = null;
+  let tracks = [];
+
+  try {
+    const raw = await spotifyGet(`/playlists/${encodeURIComponent(cleanId)}?market=US`);
+    restPlaylist = mapSpotifyPlaylist(raw);
+    const initialItems = raw.tracks?.items || raw.items || [];
+    tracks = extractPlaylistTracksFromItems(initialItems, restPlaylist.cover_url);
+
+    if (tracks.length === 0) {
+      try {
+        const tracksPage = await spotifyGet(
+          `/playlists/${encodeURIComponent(cleanId)}/tracks?market=US&limit=50`
+        );
+        tracks = extractPlaylistTracksFromItems(
+          tracksPage?.items || [],
+          restPlaylist.cover_url
+        );
+      } catch {
+        // Proceed to embed fallback below.
+      }
+    }
+  } catch {
+    // REST API failed (e.g. 403/404 on editorial/public playlist in Dev Mode); fall back to embed.
+  }
+
+  if (tracks.length === 0) {
+    const embedData = await fetchSpotifyPlaylistViaEmbed(cleanId);
+    if (embedData) {
+      const mergedPlaylist = restPlaylist
+        ? {
+            ...restPlaylist,
+            cover_url: restPlaylist.cover_url || embedData.playlist.cover_url,
+            track_count: embedData.tracks.length || restPlaylist.track_count,
+          }
+        : embedData.playlist;
+      const hydratedTracks = embedData.tracks.map((t) => ({
+        ...t,
+        cover_url: t.cover_url || mergedPlaylist.cover_url || '',
+      }));
+      return { playlist: mergedPlaylist, tracks: hydratedTracks };
+    }
+  }
+
+  if (!restPlaylist) {
+    throw new Error('Failed to load Spotify playlist');
+  }
+
+  return {
+    playlist: {
+      ...restPlaylist,
+      track_count: tracks.length || restPlaylist.track_count,
+    },
+    tracks,
+  };
 }
 
 async function fetchFallbackTopTracks(artistName, spotifyId) {
@@ -542,32 +683,141 @@ function isNoisyTitle(text) {
   return SPAM_KEYWORDS_REGEX.test(String(text || ''));
 }
 
-async function fetchGlobalTopHitsChart() {
-  try {
-    const res = await fetch(
-      'https://rss.marketingtools.apple.com/api/v2/us/music/most-played/25/songs.json',
-      { signal: AbortSignal.timeout(3500) }
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    const results = Array.isArray(data?.feed?.results) ? data.feed.results : [];
-    return results.slice(0, 15).map((entry, idx) => ({
-      spotify_id: entry.id ? `apple_${entry.id}` : '',
-      title: entry.name || 'Untitled',
-      artist_name: entry.artistName || 'Artist',
-      artist_spotify_id: '',
-      album_title: entry.collectionName || 'Global Top Hits',
-      album_spotify_id: '',
-      cover_url: entry.artworkUrl100
-        ? String(entry.artworkUrl100).replace('100x100bb', '600x600bb')
-        : '',
-      duration_sec: 0,
-      popularity: Math.max(50, 100 - idx * 2),
-      chart_rank: idx + 1,
-    }));
-  } catch {
-    return [];
+const CHART_FEEDS = {
+  'chart-global-top-50': {
+    id: 'chart-global-top-50',
+    title: 'Global Top Hits',
+    description: 'Daily update of the 50 most-played hit songs worldwide.',
+    url: 'https://rss.marketingtools.apple.com/api/v2/us/music/most-played/50/songs.json',
+    fallbackUrl: 'https://itunes.apple.com/us/rss/topsongs/limit=50/json',
+  },
+  'chart-vn-top-50': {
+    id: 'chart-vn-top-50',
+    title: 'Top 50 - Vietnam',
+    description: 'Daily update of the 50 most-played tracks in Vietnam.',
+    url: 'https://rss.marketingtools.apple.com/api/v2/vn/music/most-played/50/songs.json',
+    fallbackUrl: 'https://itunes.apple.com/vn/rss/topsongs/limit=50/json',
+  },
+  'chart-kr-top-50': {
+    id: 'chart-kr-top-50',
+    title: 'K-Pop Top 50',
+    description: 'Daily update of the 50 most-played tracks in South Korea.',
+    url: 'https://rss.marketingtools.apple.com/api/v2/kr/music/most-played/50/songs.json',
+    fallbackUrl: 'https://itunes.apple.com/kr/rss/topsongs/limit=50/json',
+  },
+};
+
+async function getChartPlaylistDetail(chartId) {
+  const def = CHART_FEEDS[chartId];
+  if (!def) {
+    throw new Error('Unknown chart ID');
   }
+
+  const cached = chartCache.get(chartId);
+  if (cached && Date.now() - cached.timestamp < CHART_CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  let tracks = [];
+
+  try {
+    const res = await fetch(def.url, { signal: AbortSignal.timeout(3000) });
+    if (res.ok) {
+      const data = await res.json();
+      const results = Array.isArray(data?.feed?.results) ? data.feed.results : [];
+      tracks = results.map((entry, idx) => ({
+        spotify_id: '',
+        title: String(entry.name || 'Untitled').trim(),
+        artist_name: String(entry.artistName || 'Artist').trim(),
+        artist_spotify_id: '',
+        album_title: String(entry.collectionName || def.title).trim(),
+        album_spotify_id: '',
+        cover_url: entry.artworkUrl100
+          ? String(entry.artworkUrl100).replace(/\d+x\d+bb/, '600x600bb')
+          : '',
+        duration_sec: 0,
+        popularity: Math.max(40, 100 - idx),
+        chart_rank: idx + 1,
+      }));
+    }
+  } catch {
+    // Fall back to iTunes RSS v1 below.
+  }
+
+  if (tracks.length === 0 && def.fallbackUrl) {
+    const fbRes = await fetch(def.fallbackUrl, { signal: AbortSignal.timeout(6000) });
+    if (!fbRes.ok) {
+      throw new Error(`Chart fallback feed HTTP ${fbRes.status}`);
+    }
+    const fbData = await fbRes.json();
+    const rawEntries = fbData?.feed?.entry;
+    const entries = Array.isArray(rawEntries)
+      ? rawEntries
+      : rawEntries
+        ? [rawEntries]
+        : [];
+    tracks = entries.map((entry, idx) => {
+      const imgs = Array.isArray(entry?.['im:image']) ? entry['im:image'] : [];
+      const rawImg = imgs[imgs.length - 1]?.label || '';
+      return {
+        spotify_id: '',
+        title: String(entry?.['im:name']?.label || 'Untitled').trim(),
+        artist_name: String(entry?.['im:artist']?.label || 'Artist').trim(),
+        artist_spotify_id: '',
+        album_title: String(
+          entry?.['im:collection']?.['im:name']?.label || def.title
+        ).trim(),
+        album_spotify_id: '',
+        cover_url: rawImg ? String(rawImg).replace(/\d+x\d+bb/, '600x600bb') : '',
+        duration_sec: 0,
+        popularity: Math.max(40, 100 - idx),
+        chart_rank: idx + 1,
+      };
+    });
+  }
+
+  const previewCovers = [];
+  const seenCovers = new Set();
+  for (const tr of tracks) {
+    if (tr.cover_url && !seenCovers.has(tr.cover_url)) {
+      seenCovers.add(tr.cover_url);
+      previewCovers.push(tr.cover_url);
+      if (previewCovers.length >= 4) break;
+    }
+  }
+
+  const payload = {
+    playlist: {
+      id: def.id,
+      spotify_id: def.id,
+      title: def.title,
+      description: def.description,
+      cover_url: previewCovers[0] || '',
+      preview_covers: previewCovers,
+      owner_name: 'SonicStream Charts',
+      track_count: tracks.length,
+    },
+    tracks,
+  };
+
+  if (tracks.length > 0) {
+    chartCache.set(chartId, { timestamp: Date.now(), data: payload });
+  }
+  return payload;
+}
+
+async function fetchChartPlaylistsSummary() {
+  const ids = Object.keys(CHART_FEEDS);
+  const settled = await Promise.allSettled(
+    ids.map((id) => getChartPlaylistDetail(id))
+  );
+  const list = [];
+  for (const res of settled) {
+    if (res.status === 'fulfilled' && res.value.tracks.length > 0) {
+      list.push(res.value.playlist);
+    }
+  }
+  return list;
 }
 
 async function fetchCommunityGlobalPlaylists() {
@@ -604,14 +854,14 @@ async function getPersonalizedHomeFeed(rawGenres = []) {
     cleanGenres.length > 0 ? cleanGenres : ['Pop', 'K-Pop', 'R&B', 'Hip-Hop'];
 
   if (!configured) {
-    const globalTopHits = await fetchGlobalTopHitsChart();
+    const chartPlaylists = await fetchChartPlaylistsSummary();
     return {
       configured: false,
       genres: activeGenres,
       topHits: [],
       recommendedMixes: [],
       popularArtists: [],
-      globalTopHits,
+      chartPlaylists,
       communityPlaylists: [],
     };
   }
@@ -634,9 +884,9 @@ async function getPersonalizedHomeFeed(rawGenres = []) {
     ),
   ];
 
-  const [settled, globalTopHits, communityPlaylists] = await Promise.all([
+  const [settled, chartPlaylists, communityPlaylists] = await Promise.all([
     Promise.allSettled(requests),
-    fetchGlobalTopHitsChart(),
+    fetchChartPlaylistsSummary(),
     fetchCommunityGlobalPlaylists(),
   ]);
   const seenTracks = new Set();
@@ -697,7 +947,7 @@ async function getPersonalizedHomeFeed(rawGenres = []) {
     topHits,
     recommendedMixes,
     popularArtists,
-    globalTopHits,
+    chartPlaylists,
     communityPlaylists,
   };
   homeFeedCache.set(cacheKey, { timestamp: Date.now(), data: payload });
@@ -779,6 +1029,7 @@ module.exports = {
   getSpotifyArtistProfile,
   getSpotifyAlbumDetail,
   getSpotifyPlaylistDetail,
+  getChartPlaylistDetail,
   findSpotifyArtistByName,
   findSpotifyAlbumByTitle,
   getSpotifyRecommendations,

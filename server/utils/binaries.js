@@ -13,12 +13,22 @@ function resolveBundledBinDir() {
   return '';
 }
 
+function ensureExecutableBit(filePath) {
+  if (process.platform === 'win32') return;
+  try {
+    fs.chmodSync(filePath, 0o755);
+  } catch {
+    // Ignore read-only bundle permission errors if already executable.
+  }
+}
+
 function getYtDlpPath() {
   const binDir = resolveBundledBinDir();
   if (binDir) {
     const exeName = process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp';
     const candidate = path.join(binDir, exeName);
     if (fs.existsSync(candidate)) {
+      ensureExecutableBit(candidate);
       return candidate;
     }
   }
@@ -31,6 +41,7 @@ function getFfmpegDir() {
     const exeName = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
     const candidate = path.join(binDir, exeName);
     if (fs.existsSync(candidate)) {
+      ensureExecutableBit(candidate);
       return binDir;
     }
   }

@@ -1,240 +1,173 @@
 # SonicStream
 
-SonicStream is a cross-platform web and Windows desktop music streaming application. It combines a Spotify-inspired three-column library and navigation architecture with SoundCloud-style interactive waveform playback, a 5-band Web Audio equalizer, synced `.lrc` lyrics, and an Electron desktop wrapper with system tray integration.
+SonicStream is a cross-platform desktop music and music video streaming client for Windows and macOS. It pairs an Electron, React, and TypeScript user interface with an embedded Express and SQLite backend, live Spotify Web API catalog metadata, daily chart feeds, synchronized `.lrc` lyrics, a 5-band Web Audio equalizer, dual-deck crossfade mixing, and on-demand `yt-dlp` and `ffmpeg` media caching.
 
 ## Architecture and Tech Stack
 
-| Layer | Technology / Library | Version |
+| Layer | Technology | Role |
 | :--- | :--- | :--- |
-| Frontend UI | React, TypeScript, Vite | React `^19.3.1`, TypeScript `~7.0.2`, Vite `^8.4.0` |
-| Styling & Motion | Tailwind CSS (`@tailwindcss/vite`), Framer Motion, Lucide React | Tailwind `^4.3.5`, Framer Motion `^15.0.2`, Lucide `^1.91.0` |
-| Audio Engine | HTML5 `<audio>`, Web Audio API (`AudioContext`, `BiquadFilterNode`), MediaSession API | Browser Native |
-| Backend API | Node.js, Express, Multer, CORS | Express `^5.3.0`, Multer `^2.5.0`, CORS `^2.8.6` |
-| Auth & Security | JSON Web Tokens (`jsonwebtoken`), `bcryptjs` | JWT `^9.0.3`, bcryptjs `^3.0.3` |
-| Database | SQLite (`sqlite3`) | `^6.0.1` |
-| Desktop Wrapper | Electron, `electron-builder` | Electron `^45.7.0`, electron-builder `^26.18.0` |
+| Desktop Shell | Electron (`electron-builder`) | Frameless/native window management, independent Floating Mini-Player window, System Tray IPC, in-process Express host |
+| Frontend UI | React 19, TypeScript, Vite, Tailwind CSS 4, Framer Motion | Three-column resizable workspace, Expanded Now Playing overlay, Mixing transition curve editor, ErrorBoundary |
+| Audio & Video | Dual HTML5 `<audio>` Decks, Web Audio API (`AudioContext`, `BiquadFilterNode`), HTML5 `<video>`, `MediaSession` | Gapless playback, 5-band equalizer, dual-deck crossfade transitions, single-source Audio/Video switching, SoundCloud-style waveform |
+| Backend API | Node.js, Express 5, Multer, JWT, `bcryptjs` | Per-user authentication, library persistence, playlist CRUD, Jam session sync, metadata aggregation, media caching |
+| Data & Media | SQLite (`sqlite3`), `yt-dlp`, `ffmpeg` | Local database in OS user data directory (`%APPDATA%\SonicStream` / `~/Library/Application Support/SonicStream`) and cached MP3/MP4 storage |
+| External Data | Spotify Web API, Apple/iTunes RSS, Wikipedia REST API, LRCLIB | Artist profiles, full discographies, public playlists, daily Top 50 charts, artist biographies, and time-synced lyrics |
 
 ```text
-+-------------------------------------------------------------------+
-|                     Electron Main (electron/main.js)              |
-|  - Spawns server/index.js with ELECTRON_RUN_AS_NODE=1             |
-|  - Polls GET http://localhost:4000/api/health                     |
-|  - Manages BrowserWindow (1280x800) & System Tray IPC             |
-+---------------------------------+---------------------------------+
-                                  |
-                                  v
-+---------------------------------+---------------------------------+
-|                 React Client (client/src/)                        |
-|  - 3-Column Resizable Shell + Drag Splitters (localStorage)       |
-|  - PlayerContext: <audio> + 5-Band BiquadFilterNode EQ + Speed    |
-|  - WaveformCanvas: AudioContext.decodeAudioData -> <canvas>       |
-|  - Fetch REST API + Bearer JWT Authorization                      |
-+---------------------------------+---------------------------------+
-                                  | HTTP / REST + Static /uploads
-                                  v
-+---------------------------------+---------------------------------+
-|                 Express Server (server/index.js :4000)            |
-|  - routes/auth.js      -> Register, Login, Me                     |
-|  - routes/profile.js   -> Profile update, Multer avatar upload    |
-|  - routes/library.js   -> Playlists CRUD, Artists, Albums, Likes  |
-|  - routes/tracks.js    -> Search, Track upload, File download     |
-+---------------------------------+---------------------------------+
-                                  |
-                                  v
-+---------------------------------+---------------------------------+
-|                 SQLite Database (server/sonic.db)                 |
-|  - users, artists, albums, tracks, playlists,                     |
-|    playlist_tracks, user_likes                                    |
-+-------------------------------------------------------------------+
++-----------------------------------------------------------------------+
+|                    Electron Main (electron/main.js)                   |
+|  - Configures SONIC_DATA_DIR, SONIC_BIN_DIR, and SONIC_ENV_PATH       |
+|  - Starts Express + SQLite in-process on localhost:4000               |
+|  - Manages Main BrowserWindow, Floating Mini-Player, and System Tray  |
++-----------------------------------+-----------------------------------+
+                                    |
+                                    v
++-----------------------------------+-----------------------------------+
+|                     React Client (client/src/)                        |
+|  - Resizable 3-Column Layout (Library | Main Viewport | Now Playing)  |
+|  - PlayerContext: Dual-Deck Crossfade + 5-Band EQ + Audio/Video Sync  |
+|  - WaveformCanvas, Synced Lyrics, TransitionEditorPanel               |
++-----------------------------------+-----------------------------------+
+                                    | HTTP REST + Static /uploads
+                                    v
++-----------------------------------+-----------------------------------+
+|                   Express Server (server/index.js)                    |
+|  - /api/auth, /api/profile   -> JWT auth, avatars, taste preferences  |
+|  - /api/spotify              -> Live artists, albums, playlists, play |
+|  - /api/discover, /api/tracks-> Unrestricted YouTube search, 720p MV  |
+|  - /api/playlists, /api/jam  -> Playlist CRUD, collaborative Jam sync |
++-----------------------------------+-----------------------------------+
+                                    |
+                                    v
++-----------------------------------+-----------------------------------+
+|               SQLite + Media Cache (SONIC_DATA_DIR)                   |
+|  - sonic.db (users, artists, albums, tracks, playlists, history)      |
+|  - uploads/ (audio/*.mp3, video/*.mp4, covers/*.jpg, avatars/*)       |
++-----------------------------------------------------------------------+
 ```
 
-## Core Features
+## Key Features
 
-### Layout and Navigation
-- Three-column floating layout (`#000000` outer frame, `#121212` rounded panels) with two interactive `col-resize` drag splitters (`LeftSidebar` clamped `72px` to `420px`; `RightSidebar` clamped `260px` to `420px`).
-- Automatic Compact Mode in `Your Library` when the left sidebar is resized below `130px`, with layout dimensions persisted in `localStorage`.
-- Working `<` and `>` navigation history stack across Home, Search, Playlist, Album, Artist, Liked Songs, Lyrics, and Profile views.
-- Dynamic ambient color extraction (`extractDominantColor` on an offscreen `32x32` `<canvas>`) applied to the Expanded Now Playing overlay, Lyrics view, Right Sidebar lyrics preview, and Detail view headers.
+### Library and Discovery
+- Live Spotify catalog search across artists, full album/EP/single discographies, tracks, and public playlists (with automatic embed tracklist fallback for editorial playlists).
+- Daily Top 50 chart playlists (Global Top Hits, Top 50 - Vietnam, K-Pop Top 50) rendered with 2x2 collage artwork, plus personalized genre-based Home shelves.
+- Structured Artist Profiles displaying verified status, real Monthly Listeners, follower counts, popular tracks, complete discography filters (`Popular releases`, `Albums`, `Singles and EPs`), related artists, and Wikipedia-backed biographies.
+- Unrestricted YouTube search (`Online (YouTube)` tab) supporting official music videos, live stages, remixes, and long-form mixes with direct `Audio` and `Video` launch actions.
+- Per-user library isolation across accounts and guest sessions, plus local Drag-and-Drop Upload Studio (`.mp3`, `.wav`, `.flac`, `.ogg`, `.m4a`).
 
-### Authentication and Profiles
-- JWT-based registration (`POST /api/auth/register`), login (`POST /api/auth/login`), and session restoration (`GET /api/auth/me`) using `bcryptjs` password hashing.
-- Profile editor supporting custom `display_name`, `bio`, preset or custom image/GIF avatar uploads (`server/uploads/avatars/`), and live `--accent-color` theme switching (`#1DB954`, `#FF5500`, `#A855F7`, `#06B6D4`).
+### Audio Engine and 5-Band Equalizer
+- Lazy Web Audio routing through 5 `BiquadFilterNode` bands (`60Hz`, `230Hz`, `910Hz`, `3.6kHz`, `14kHz`, `-12dB` to `+12dB`) with presets (`Flat`, `Bass Boost`, `Vocal`, `Pop`, `Electronic`).
+- Variable playback rate (`0.5x` to `2.0x`), output device selection (`setSinkId`), interactive `WaveformCanvas` scrubbing, and `Download Album` / `Download All` batch caching for offline and gapless playback.
 
-### Search and Upload Studio
-- Top Bar search input with a `250ms` debounced autocomplete dropdown (top tracks, artists, albums, and playlists) and a full Search view (`All`, `Tracks`, `Artists`, `Albums`, `Playlists` tabs, Browse Genres grid, and `localStorage` recent searches).
-- Drag-and-drop Upload Studio modal accepting `.mp3`, `.wav`, `.flac`, `.ogg`, and `.m4a` audio files, optional cover images, and optional `canvas_gif` animations. Extracts track duration via browser `Audio` metadata and auto-creates matching artist and album records in SQLite.
-- Track context menu (`...` and right-click) supporting `Play Next`, `Add to Queue`, `Add to Playlist` submenu, `Remove from this Playlist`, `Go to Artist`, `Go to Album`, `Like / Unlike`, and `Download MP3`.
+### Dual-Deck Mixing and Custom Transitions
+- Available on both Playlists and Albums via the `Mix` action bar toggle.
+- Dual-deck HTML5 `<audio>` crossfade engine supporting `Auto` (`5s` Blend) and per-track-pair `Custom` transitions (`1s` to `12s`) with configurable outgoing/incoming gain curves (`Smooth`, `Linear`, `Fast drop`, `Fast rise`, `Hold`), draggable SVG envelope handles, and optional center bass swap.
 
-### Audio Engine, Equalizer, and Interactive Waveform
-- Global `PlayerContext` managing a single HTML5 `<audio crossOrigin="anonymous">` element with `playTrack`, `togglePlay`, `seek`, `setVolume`, `toggleMute`, `prevTrack` (restarts track if `> 3s`), `nextTrack`, `toggleShuffle`, `cycleRepeat` (`off` -> `all` -> `one`), and `stopAndDismiss`.
-- Lazy Web Audio graph routing `<audio>` through a `MediaElementAudioSourceNode` and 5 `BiquadFilterNode` bands (`60Hz`, `230Hz`, `910Hz`, `3.6kHz`, `14kHz`, `-12dB` to `+12dB`) with presets (`Flat`, `Bass Boost`, `Vocal`, `Pop`, `Electronic`) and playback speed control (`0.5x` to `2.0x`).
-- SoundCloud-style `WaveformCanvas` decoding audio via `AudioContext.decodeAudioData` into 92 normalized bars with accent-colored progress and click-to-seek hover time preview.
-- Swipe-to-dismiss Mini-Player Bar (`drag="x"` past `35%` width) and full-screen Expanded Now Playing overlay (`drag="y"` to collapse, optional blurred `canvas_gif_url` motion background).
-- Draggable `QueuePanel` using Framer Motion `Reorder` for user-queued tracks alongside `Now Playing` and upcoming context tracks.
-- Synced `.lrc` lyrics parser (`[mm:ss.xx]`) with active-line highlighting, smooth auto-scroll, and click-to-seek, plus plain-text fallback.
-- Global keyboard shortcuts (`Space` play/pause, `ArrowLeft`/`ArrowRight` seek `-5s`/`+5s`, `M` mute, `Ctrl+K` focus search) and `navigator.mediaSession` hardware media key integration.
+### Synchronized Video and Lyrics
+- Instant single-source switching between `Audio` and `Video` (`720p` MP4 with Artist + Title-Match Guard and progressive HTTP 403 fallback) inside the Expanded Now Playing overlay without losing playback position.
+- Side-by-side resizable synced `.lrc` lyrics (auto-fetched via LRCLIB) with per-track video lyric offset controls (`-0.5s` / `+0.5s` / `Reset`), custom auto-hiding fullscreen video control bar, and `Find Official MV` refresh.
 
-### Electron Desktop Integration
-- `electron/main.js` automatically spawns `server/index.js` using `ELECTRON_RUN_AS_NODE=1`, polls `http://localhost:4000/api/health`, and opens a dark `1280x800` (`minWidth: 1024`, `minHeight: 680`) `BrowserWindow`.
-- System Tray integration with `Show SonicStream`, `Play/Pause` (via `electron/preload.js` IPC), and `Quit`. Closing the window hides it to the tray while audio continues playing.
+### Floating Mini-Player and System Tray
+- Independent always-on-top frameless Floating Mini-Player window synced over Electron IPC without resizing the main application window.
+- System Tray icon and context menu (`Show SonicStream`, `Play/Pause`, `Quit`) with configurable window close (`X`) behavior (`Minimize to System Tray` vs `Pause & Quit application`).
 
-## Database Schema
+---
 
-SQLite database (`server/sonic.db`, initialized automatically by `server/db.js`):
+## Installation and Usage (End Users)
 
-- `users`: `id`, `username` (UNIQUE), `password_hash`, `display_name`, `avatar_url`, `bio`, `accent_color`, `created_at`
-- `artists`: `id`, `name`, `avatar_url`, `bio`
-- `albums`: `id`, `title`, `artist_id` (FK -> `artists.id`), `cover_url`, `release_year`
-- `tracks`: `id`, `title`, `artist_id` (FK -> `artists.id`), `album_id` (FK -> `albums.id`), `file_url`, `cover_url`, `canvas_gif_url`, `duration_sec`, `genre`, `lyrics`, `play_count`, `created_at`
-- `playlists`: `id`, `user_id` (FK -> `users.id`), `title`, `description`, `cover_url`, `created_at`
-- `playlist_tracks`: `playlist_id` (FK -> `playlists.id`), `track_id` (FK -> `tracks.id`), `position`, `added_at`
-- `user_likes`: `user_id` (FK -> `users.id`), `track_id` (FK -> `tracks.id`), `created_at`
+Standalone desktop installers bundle `yt-dlp` and `ffmpeg` directly. End users do not need to install Node.js, Python, or external CLI tools.
 
-## API Reference
+### Windows Installation
 
-| Group | Method & Path | Auth | Description |
-| :--- | :--- | :--- | :--- |
-| System | `GET /api/health` | Public | Server health check (`{ status: "ok" }`) |
-| System | `GET /api/home` | Public | Returns `playlists`, `artists`, and `albums` for Home and Library |
-| Auth & Profile | `POST /api/auth/register` | Public | Register user and return JWT + user profile |
-| Auth & Profile | `POST /api/auth/login` | Public | Authenticate user and return JWT + user profile |
-| Auth & Profile | `GET /api/auth/me` | Bearer | Return current authenticated user |
-| Auth & Profile | `PUT /api/profile` | Bearer | Update `display_name`, `bio`, `accent_color`, and `avatar_url` |
-| Auth & Profile | `POST /api/profile/avatar` | Bearer | Upload custom avatar image (`.jpg`, `.png`, `.webp`, `.gif`) |
-| Library & Playlists | `GET /api/playlists/:id` | Optional | Get playlist metadata and ordered tracks |
-| Library & Playlists | `POST /api/playlists` | Bearer | Create a new playlist |
-| Library & Playlists | `PUT /api/playlists/:id` | Bearer | Update owned playlist title and description |
-| Library & Playlists | `DELETE /api/playlists/:id` | Bearer | Delete an owned playlist |
-| Library & Playlists | `POST /api/playlists/:id/tracks` | Bearer | Add a track to an owned playlist |
-| Library & Playlists | `DELETE /api/playlists/:id/tracks/:trackId` | Bearer | Remove a track from an owned playlist |
-| Library & Playlists | `GET /api/artists/:id` | Optional | Get artist details, tracks, and discography |
-| Library & Playlists | `GET /api/albums/:id` | Optional | Get album details, artist, and tracklist |
-| Library & Playlists | `GET /api/likes` | Bearer | List user's liked tracks |
-| Library & Playlists | `POST /api/likes/:trackId` | Bearer | Toggle like status on a track |
-| Search, Upload & Download | `GET /api/search?q=<query>` | Optional | Search across tracks, artists, albums, and playlists |
-| Search, Upload & Download | `POST /api/tracks/upload` | Bearer | Upload audio, optional cover, and optional `canvas_gif` |
-| Search, Upload & Download | `GET /api/tracks/:id/download` | Public | Stream track file as attachment download |
+1. Download `SonicStream Setup 1.0.0.exe` from the latest release.
+2. Double-click `SonicStream Setup 1.0.0.exe` to start the installer.
+3. Because internal builds are not signed with a commercial Authenticode certificate, Windows Defender SmartScreen will display **Windows protected your PC**:
+   - Click **More info**.
+   - Click **Run anyway**.
+4. Wait for the one-click installer to finish; SonicStream launches automatically and creates a Desktop and Start Menu shortcut.
 
-## Prerequisites and Local Setup
+### macOS Installation (Apple Silicon and Intel)
 
-- **Node.js** `v20+` (verified with `v24.19.0`) and **npm** (`11.17.0`).
+1. Download the `.dmg` matching your Mac processor:
+   - **Apple Silicon (M1 / M2 / M3 / M4):** `SonicStream-1.0.0-arm64.dmg`
+   - **Intel Mac:** `SonicStream-1.0.0-x64.dmg`
+2. Open the downloaded `.dmg` file and drag **SonicStream.app** into the **Applications** folder.
+3. Because internal builds are unsigned, macOS Gatekeeper quarantines downloaded apps by default. Before opening the app for the first time, open **Terminal** and run this command once:
+
+```bash
+xattr -cr /Applications/SonicStream.app
+```
+
+4. Launch **SonicStream** from `Applications` or Spotlight.
+
+### Quick Start and Keyboard Shortcuts
+
+1. On first launch, click **Log in** in the top-right corner to create a local profile (and select your favorite genres to personalize the Home feed), or sign in with the seeded local account (`demo` / `demo123`).
+2. Search any artist, song, album, public playlist, or YouTube video from the top search bar. Tracks and music videos cache automatically on first play into your local user data folder.
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Space` | Play / Pause active audio or video |
+| `ArrowLeft` / `ArrowRight` | Seek backward `-5s` / forward `+5s` |
+| `ArrowUp` / `ArrowDown` | Increase volume `+5%` / decrease volume `-5%` |
+| `M` | Mute / Unmute audio |
+| `Ctrl+K` (Windows) / `Cmd+K` (macOS) | Focus the top search bar |
+
+---
+
+## Local Development and Building
+
+### Prerequisites
+- **Node.js** `v20+` and **npm**
+- **Git** (and **GitHub CLI** `gh` if publishing releases from the command line)
 
 ### 1. Install Dependencies
 
 ```bash
-# Backend
-cd server
 npm install
-
-# Frontend
-cd ../client
-npm install
-
-# Root Electron Desktop Wrapper
-cd ..
-npm install
+npm --prefix server install
+npm --prefix client install
 ```
 
-### 2. Seed the Database
+### 2. Configure `server/.env`
 
-Generates `server/sonic.db`, two sample `.wav` tracks in `server/uploads/audio/`, sample artists/albums/playlist, and the seeded demo user (`demo` / `demo123`):
+Copy `server/.env.example` to `server/.env` and populate your Spotify Web API Client Credentials:
 
-```bash
-node server/seed.js
+```ini
+PORT=4000
+JWT_SECRET=change_me_in_production
+SPOTIFY_CLIENT_ID=your_spotify_client_id
+SPOTIFY_CLIENT_SECRET=your_spotify_client_secret
 ```
 
-### 3. Run in Web Mode
+### 3. Run in Desktop Development Mode
 
-Start the Express API (`http://localhost:4000`) and Vite dev server (`http://localhost:5173`) in separate terminals:
-
-```bash
-# Terminal 1 (Backend)
-node server/index.js
-
-# Terminal 2 (Frontend)
-cd client
-npm run dev
-```
-
-### 4. Run in Electron Desktop Dev Mode
-
-With the Vite dev server running on `http://localhost:5173`:
+Starts the Vite client dev server (`http://localhost:5173`), waits for readiness, and launches Electron with the in-process Express + SQLite backend (`http://localhost:4000`):
 
 ```bash
 npm run desktop:dev
 ```
 
-## Building the Windows Desktop Executable
+### 4. Build Windows Standalone Installer
 
-To compile the production React bundle (`client/dist/`) and package the Windows installer via `electron-builder`:
+Prepares standalone `yt-dlp.exe` and `ffmpeg.exe` binaries in `electron/bin/`, compiles the TypeScript/Vite frontend (`client/dist/`), and packages `release/SonicStream Setup 1.0.0.exe`:
 
 ```bash
 npm run desktop:build
 ```
 
-Packaged installers and unpacked artifacts are written to `release/`.
+### 5. Publish Releases (Private Distribution and Cross-Platform CI)
 
-## Project Structure
+- **One-Command Windows Private Release:**
+  ```bash
+  npm run release:win
+  ```
+  Verifies `gh` authentication, automatically routes internal builds (which bundle `server/.env`) to a private `<owner>/sonic-stream-releases` repository if the source repo is public, builds the `.exe` if missing, attaches `RELEASE_NOTES.md`, and prints the Release URL.
 
-```text
-sonic-stream/
-├── .gitignore
-├── package.json
-├── README.md
-├── electron/
-│   ├── main.js
-│   └── preload.js
-├── client/
-│   ├── index.html
-│   ├── package.json
-│   ├── vite.config.ts
-│   └── src/
-│       ├── App.tsx
-│       ├── index.css
-│       ├── main.tsx
-│       ├── api/
-│       │   └── client.ts
-│       ├── context/
-│       │   └── PlayerContext.tsx
-│       ├── types/
-│       │   └── music.ts
-│       ├── utils/
-│       │   ├── ambientColor.ts
-│       │   └── lrcParser.ts
-│       └── components/
-│           ├── AuthModal.tsx
-│           ├── CreatePlaylistModal.tsx
-│           ├── DetailView.tsx
-│           ├── EqSpeedPopover.tsx
-│           ├── ExpandedPlayerOverlay.tsx
-│           ├── HomeView.tsx
-│           ├── LeftSidebar.tsx
-│           ├── LyricsView.tsx
-│           ├── PlayerBar.tsx
-│           ├── ProfileView.tsx
-│           ├── QueuePanel.tsx
-│           ├── ResizeHandle.tsx
-│           ├── RightSidebar.tsx
-│           ├── SearchView.tsx
-│           ├── Toast.tsx
-│           ├── TopBar.tsx
-│           ├── TrackContextMenu.tsx
-│           ├── UploadStudioModal.tsx
-│           └── WaveformCanvas.tsx
-└── server/
-    ├── db.js
-    ├── index.js
-    ├── package.json
-    ├── seed.js
-    ├── middleware/
-    │   └── auth.js
-    ├── routes/
-    │   ├── auth.js
-    │   ├── library.js
-    │   ├── profile.js
-    │   └── tracks.js
-    └── uploads/
-        └── audio/
-            ├── demo_chill.wav
-            └── demo_synth.wav
-```
+- **Automated Windows + macOS Builds (GitHub Actions):**
+  Configure `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, and `JWT_SECRET` under repository **Settings -> Secrets and variables -> Actions**, then push a version tag (or trigger `Release Desktop Builds` via `workflow_dispatch`):
+  ```bash
+  git tag v1.0.0
+  git push origin v1.0.0
+  ```
+  GitHub Actions builds `SonicStream Setup <version>.exe` on `windows-latest` and `SonicStream-<version>-arm64.dmg` + `SonicStream-<version>-x64.dmg` on `macos-latest`, attaching all installers to the GitHub Release.

@@ -1,0 +1,115 @@
+name: Release Desktop Builds
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows Installer (.exe)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Write server/.env from GitHub Secrets
+        shell: pwsh
+        env:
+          SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
+          SPOTIFY_CLIENT_SECRET: ${{ secrets.SPOTIFY_CLIENT_SECRET }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+        run: |
+          $jwt = if ($env:JWT_SECRET) { $env:JWT_SECRET } else { "sonicstream_desktop_local_secret" }
+          @(
+            "PORT=4000"
+            "JWT_SECRET=$jwt"
+            "SPOTIFY_CLIENT_ID=$($env:SPOTIFY_CLIENT_ID)"
+            "SPOTIFY_CLIENT_SECRET=$($env:SPOTIFY_CLIENT_SECRET)"
+          ) | Set-Content -Path "server/.env" -Encoding UTF8
+
+      - name: Install dependencies
+        run: |
+          npm install
+          npm --prefix server install
+          npm --prefix client install
+
+      - name: Build Windows NSIS installer
+        run: npm run desktop:build
+
+      - name: Upload Windows installer to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: SonicStream ${{ github.event.inputs.tag || github.ref_name }}
+          body_path: RELEASE_NOTES.md
+          files: release/*.exe
+
+  build-macos:
+    name: Build macOS Installers (.dmg arm64 & x64)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Write server/.env from GitHub Secrets
+        env:
+          SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
+          SPOTIFY_CLIENT_SECRET: ${{ secrets.SPOTIFY_CLIENT_SECRET }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+        run: |
+          JWT_VAL="${JWT_SECRET:-sonicstream_desktop_local_secret}"
+          cat <<EOF > server/.env
+          PORT=4000
+          JWT_SECRET=${JWT_VAL}
+          SPOTIFY_CLIENT_ID=${SPOTIFY_CLIENT_ID}
+          SPOTIFY_CLIENT_SECRET=${SPOTIFY_CLIENT_SECRET}
+          EOF
+
+      - name: Install dependencies
+        run: |
+          npm install
+          npm --prefix server install
+          npm --prefix client install
+
+      - name: Download standalone macOS yt-dlp and ffmpeg binaries
+        run: |
+          mkdir -p electron/bin
+          curl -fL "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos" -o electron/bin/yt-dlp
+          curl -fL "https://evermeet.cx/ffmpeg/getrelease/zip" -o electron/bin/ffmpeg.zip
+          unzip -o electron/bin/ffmpeg.zip -d electron/bin
+          rm -f electron/bin/ffmpeg.zip
+          chmod +x electron/bin/yt-dlp electron/bin/ffmpeg
+          ls -lh electron/bin
+
+      - name: Build frontend and package macOS DMG (arm64 & x64)
+        run: |
+          npm --prefix client run build
+          npx electron-builder --mac
+
+      - name: Upload macOS DMGs to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: SonicStream ${{ github.event.inputs.tag || github.ref_name }}
+          body_path: RELEASE_NOTES.md
+          files: release/*.dmg

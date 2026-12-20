@@ -5,6 +5,7 @@ node_modules/
 dist/
 dist-electron/
 release/
+*.dmg
 
 # SQLite databases
 *.db
@@ -16,3 +17,5 @@ server/.env
 # Bundled standalone CLI binaries (never commit to Git)
 electron/bin/*.exe
 electron/bin/*.zip
+electron/bin/yt-dlp
+electron/bin/ffmpeg

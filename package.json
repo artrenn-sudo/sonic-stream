@@ -4,9 +4,10 @@
   "description": "SonicStream desktop and web music streaming client",
   "main": "electron/main.js",
   "scripts": {
+    "prepare:bins": "node scripts/prepare-bins.js",
     "desktop:dev": "concurrently -k \"npm --prefix client run dev\" \"wait-on http://localhost:5173 && electron . --dev\"",
     "desktop:start": "electron .",
-    "desktop:build": "npm --prefix client run build && electron-builder"
+    "desktop:build": "npm run prepare:bins && npm --prefix client run build && electron-builder --win"
   },
   "build": {
     "appId": "com.sonicstream.desktop",
@@ -17,18 +18,24 @@
     "files": [
       "electron/**/*",
       "electron/assets/**/*",
+      "!electron/bin/**",
       "client/dist/**/*",
       "server/**/*",
+      "!server/.env",
       "!server/sonic.db",
       "!server/uploads/avatars/*"
     ],
     "extraResources": [
       {
-        "from": "server",
-        "to": "server-env",
+        "from": "electron/bin",
+        "to": "bin",
         "filter": [
-          ".env"
+          "*.exe"
         ]
+      },
+      {
+        "from": "server/.env",
+        "to": "server/.env"
       }
     ],
     "asarUnpack": [

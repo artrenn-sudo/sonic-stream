@@ -45,6 +45,18 @@ async function startInProcessBackend() {
     process.env.SONIC_DATA_DIR = path.join(app.getPath('appData'), 'SonicStream');
   }
 
+  const bundledBinDir = app.isPackaged
+    ? path.join(process.resourcesPath, 'bin')
+    : path.join(__dirname, 'bin');
+  process.env.SONIC_BIN_DIR = bundledBinDir;
+
+  const existingPath = process.env.PATH || process.env.Path || '';
+  process.env.PATH = `${bundledBinDir}${path.delimiter}${existingPath}`;
+
+  process.env.SONIC_ENV_PATH = app.isPackaged
+    ? path.join(process.resourcesPath, 'server', '.env')
+    : path.join(__dirname, '..', 'server', '.env');
+
   const { startServer } = require(path.join(__dirname, '..', 'server', 'index.js'));
   try {
     httpServer = await startServer(4000);

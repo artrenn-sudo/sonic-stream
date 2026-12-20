@@ -4,6 +4,7 @@ const path = require('path');
 const { promisify } = require('util');
 const express = require('express');
 const { UPLOADS_ROOT, get, run, extractPrimaryArtist } = require('../db');
+const { getYtDlpPath, withFfmpegArgs } = require('../utils/binaries');
 
 const execFileAsync = promisify(execFile);
 const router = express.Router();
@@ -50,7 +51,7 @@ router.get('/search', async (req, res) => {
 
   try {
     const { stdout } = await execFileAsync(
-      'yt-dlp',
+      getYtDlpPath(),
       ['--flat-playlist', '--dump-json', '--no-warnings', `ytsearch${limit}:${q}`],
       { timeout: 25000, maxBuffer: 10 * 1024 * 1024 }
     );
@@ -200,8 +201,8 @@ async function performImport({ videoId, title, artist, duration_sec, thumbnail }
   const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
 
   await execFileAsync(
-    'yt-dlp',
-    [
+    getYtDlpPath(),
+    withFfmpegArgs([
       '-x',
       '--audio-format',
       'mp3',
@@ -212,7 +213,7 @@ async function performImport({ videoId, title, artist, duration_sec, thumbnail }
       '-o',
       outputTemplate,
       watchUrl,
-    ],
+    ]),
     { timeout: 120000, maxBuffer: 10 * 1024 * 1024 }
   );
 

@@ -13,6 +13,7 @@ const {
   normalizeAlbumTitleKey,
 } = require('../db');
 const { optionalAuth } = require('../middleware/auth');
+const { getYtDlpPath, withFfmpegArgs } = require('../utils/binaries');
 const {
   getChartPlaylistDetail,
   getCredentials,
@@ -455,7 +456,7 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
   const query = `${primaryArtistName} ${title} audio`.trim();
 
   const { stdout } = await execFileAsync(
-    'yt-dlp',
+    getYtDlpPath(),
     ['--flat-playlist', '--dump-json', '--no-warnings', `ytsearch3:${query}`],
     { timeout: 25000, maxBuffer: 10 * 1024 * 1024 }
   );
@@ -485,8 +486,8 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
   const watchUrl = `https://www.youtube.com/watch?v=${chosen.videoId}`;
 
   await execFileAsync(
-    'yt-dlp',
-    [
+    getYtDlpPath(),
+    withFfmpegArgs([
       '-x',
       '--audio-format',
       'mp3',
@@ -497,7 +498,7 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
       '-o',
       outputTemplate,
       watchUrl,
-    ],
+    ]),
     { timeout: 120000, maxBuffer: 10 * 1024 * 1024 }
   );
 

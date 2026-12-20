@@ -30,8 +30,12 @@ function parseEnvFile(filePath) {
 }
 
 function loadServerEnv() {
+  if (process.env.SONIC_ENV_PATH) {
+    parseEnvFile(process.env.SONIC_ENV_PATH);
+  }
   parseEnvFile(path.join(__dirname, '..', '.env'));
   if (process.resourcesPath) {
+    parseEnvFile(path.join(process.resourcesPath, 'server', '.env'));
     parseEnvFile(path.join(process.resourcesPath, 'server-env', '.env'));
   }
   if (DATA_ROOT) {

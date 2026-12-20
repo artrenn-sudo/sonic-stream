@@ -6,6 +6,7 @@ const express = require('express');
 const multer = require('multer');
 const { UPLOADS_ROOT, all, get, run, extractPrimaryArtist } = require('../db');
 const { optionalAuth, requireAuth } = require('../middleware/auth');
+const { getYtDlpPath, withFfmpegArgs } = require('../utils/binaries');
 
 const execFileAsync = promisify(execFile);
 const router = express.Router();
@@ -360,7 +361,7 @@ async function performTrackUpgrade(track) {
   const query = `${cleanArtist} ${cleanTitle} audio`.trim();
 
   const { stdout } = await execFileAsync(
-    'yt-dlp',
+    getYtDlpPath(),
     ['--flat-playlist', '--dump-json', '--no-warnings', `ytsearch3:${query}`],
     { timeout: 25000, maxBuffer: 10 * 1024 * 1024 }
   );
@@ -390,8 +391,8 @@ async function performTrackUpgrade(track) {
   const watchUrl = `https://www.youtube.com/watch?v=${chosen.videoId}`;
 
   await execFileAsync(
-    'yt-dlp',
-    [
+    getYtDlpPath(),
+    withFfmpegArgs([
       '-x',
       '--audio-format',
       'mp3',
@@ -402,7 +403,7 @@ async function performTrackUpgrade(track) {
       '-o',
       outputTemplate,
       watchUrl,
-    ],
+    ]),
     { timeout: 120000, maxBuffer: 10 * 1024 * 1024 }
   );
 
@@ -589,7 +590,7 @@ async function resolveCleanMvYoutubeId(track, force = false) {
   const query = `${primaryArtist} ${cleanTitle} mv`.trim();
 
   const { stdout } = await execFileAsync(
-    'yt-dlp',
+    getYtDlpPath(),
     ['--flat-playlist', '--dump-json', '--no-warnings', `ytsearch5:${query}`],
     { timeout: 25000, maxBuffer: 10 * 1024 * 1024 }
   );
@@ -691,8 +692,8 @@ async function performVideoFetch(track, force = false) {
   // Attempt 1: Standard 720p MP4 (no --extractor-args)
   try {
     await execFileAsync(
-      'yt-dlp',
-      [
+      getYtDlpPath(),
+      withFfmpegArgs([
         '-f',
         'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[ext=mp4]',
         '--merge-output-format',
@@ -702,7 +703,7 @@ async function performVideoFetch(track, force = false) {
         '-o',
         outputTemplate,
         watchUrl,
-      ],
+      ]),
       { timeout: 180000, maxBuffer: 10 * 1024 * 1024 }
     );
     if (fs.existsSync(outputMp4) && fs.statSync(outputMp4).size > 0) {
@@ -720,8 +721,8 @@ async function performVideoFetch(track, force = false) {
     cleanupPartialVideoFiles(track.id);
     try {
       await execFileAsync(
-        'yt-dlp',
-        [
+        getYtDlpPath(),
+        withFfmpegArgs([
           '-f',
           'best[ext=mp4]/best',
           '--merge-output-format',
@@ -731,7 +732,7 @@ async function performVideoFetch(track, force = false) {
           '-o',
           outputTemplate,
           watchUrl,
-        ],
+        ]),
         { timeout: 180000, maxBuffer: 10 * 1024 * 1024 }
       );
       if (fs.existsSync(outputMp4) && fs.statSync(outputMp4).size > 0) {
@@ -750,8 +751,8 @@ async function performVideoFetch(track, force = false) {
     cleanupPartialVideoFiles(track.id);
     try {
       await execFileAsync(
-        'yt-dlp',
-        [
+        getYtDlpPath(),
+        withFfmpegArgs([
           '--extractor-args',
           'youtube:player_client=tv',
           '-f',
@@ -763,7 +764,7 @@ async function performVideoFetch(track, force = false) {
           '-o',
           outputTemplate,
           watchUrl,
-        ],
+        ]),
         { timeout: 180000, maxBuffer: 10 * 1024 * 1024 }
       );
       if (fs.existsSync(outputMp4) && fs.statSync(outputMp4).size > 0) {

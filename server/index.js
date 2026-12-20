@@ -1,6 +1,15 @@
 const express = require('express');
 const cors = require('cors');
 const { UPLOADS_ROOT, initDb, all, run } = require('./db');
+const {
+  loadServerEnv,
+  getCredentials,
+  findSpotifyArtistByName,
+  findSpotifyAlbumByTitle,
+} = require('./services/spotify');
+
+loadServerEnv();
+
 const { ensureSeedData } = require('./seed');
 const { optionalAuth } = require('./middleware/auth');
 const authRoutes = require('./routes/auth');
@@ -10,14 +19,6 @@ const tracksRoutes = require('./routes/tracks');
 const discoverRoutes = require('./routes/discover');
 const spotifyRoutes = require('./routes/spotify');
 const jamRoutes = require('./routes/jam');
-const {
-  loadServerEnv,
-  getCredentials,
-  findSpotifyArtistByName,
-  findSpotifyAlbumByTitle,
-} = require('./services/spotify');
-
-loadServerEnv();
 
 const DEFAULT_PORT = Number(process.env.PORT) || 4000;
 const hydratingArtistIds = new Set();

@@ -12,3 +12,7 @@ release/
 # Environment variables
 .env
 server/.env
+
+# Bundled standalone CLI binaries (never commit to Git)
+electron/bin/*.exe
+electron/bin/*.zip

@@ -1,0 +1,16 @@
+node_modules
+client/node_modules
+server/node_modules
+client/dist
+release
+dist-electron
+electron/bin
+.env
+server/.env
+*.db
+server/sonic.db
+server/uploads
+.git
+.gitignore
+*.exe
+*.dmg

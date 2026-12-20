@@ -22,7 +22,7 @@ const discoverRoutes = require('./routes/discover');
 const spotifyRoutes = require('./routes/spotify');
 const jamRoutes = require('./routes/jam');
 
-const DEFAULT_PORT = Number(process.env.PORT) || 4000;
+const PORT = Number(process.env.PORT) || 4000;
 const hydratingArtistIds = new Set();
 const hydratingAlbumIds = new Set();
 
@@ -78,8 +78,8 @@ function createApp() {
   app.use(express.json());
   app.use('/uploads', express.static(UPLOADS_ROOT));
 
-  app.get('/api/health', (req, res) => {
-    res.json({ status: 'ok' });
+  app.get('/api/health', (_req, res) => {
+    res.status(200).json({ status: 'ok' });
   });
 
   app.get('/api/home', optionalAuth, async (req, res) => {
@@ -226,14 +226,14 @@ function createApp() {
   return app;
 }
 
-async function startServer(port = DEFAULT_PORT) {
+async function startServer(port = PORT, host = '0.0.0.0') {
   await initDb();
   await ensureSeedData();
   const app = createApp();
 
   return new Promise((resolve, reject) => {
-    const server = app.listen(port, () => {
-      console.log(`Sonic Stream server listening on http://localhost:${port}`);
+    const server = app.listen(Number(port) || 4000, host, () => {
+      console.log(`Sonic Stream server listening on http://${host}:${port}`);
       resolve(server);
     });
     server.on('error', (err) => {
@@ -243,7 +243,7 @@ async function startServer(port = DEFAULT_PORT) {
 }
 
 if (require.main === module) {
-  startServer(DEFAULT_PORT).catch((err) => {
+  startServer(PORT, '0.0.0.0').catch((err) => {
     console.error('Failed to start Sonic Stream server:', err);
     process.exit(1);
   });

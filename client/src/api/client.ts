@@ -18,7 +18,28 @@ import type {
   User,
 } from '../types/music';
 
-export const API_BASE = 'http://localhost:4000';
+function resolveApiBase(): string {
+  const configured = (
+    import.meta.env.VITE_API_BASE as string | undefined
+  )?.trim();
+  if (configured) {
+    return configured.replace(/\/+$/, '');
+  }
+  if (typeof window !== 'undefined') {
+    const { protocol, port, origin } = window.location;
+    if (
+      (protocol === 'http:' || protocol === 'https:') &&
+      port !== '5173' &&
+      origin &&
+      origin !== 'null'
+    ) {
+      return origin;
+    }
+  }
+  return 'http://localhost:4000';
+}
+
+export const API_BASE = resolveApiBase();
 export const TOKEN_STORAGE_KEY = 'sonic_stream_token';
 
 export function resolveMediaUrl(url: string | undefined | null): string {

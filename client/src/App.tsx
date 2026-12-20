@@ -3,6 +3,7 @@ import { api, getStoredToken, setStoredToken } from './api/client';
 import { AuthModal } from './components/AuthModal';
 import { CreatePlaylistModal } from './components/CreatePlaylistModal';
 import { DetailView } from './components/DetailView';
+import { DownloadAppModal } from './components/DownloadAppModal';
 import { ExpandedPlayerOverlay } from './components/ExpandedPlayerOverlay';
 import { HomeView } from './components/HomeView';
 import { LeftSidebar } from './components/LeftSidebar';
@@ -110,6 +111,7 @@ export function App() {
   const [guestGenres, setGuestGenres] = useState<string>(readGuestGenres);
   const [createPlaylistOpen, setCreatePlaylistOpen] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [downloadAppOpen, setDownloadAppOpen] = useState(false);
 
   const [homeData, setHomeData] = useState<HomeResponse>({
     playlists: [],
@@ -522,6 +524,7 @@ export function App() {
           navigateTo({ type: 'home' });
         }}
         onUploadClick={handleUploadClick}
+        onOpenDownloadApp={() => setDownloadAppOpen(true)}
         onOpenProfile={() => navigateTo({ type: 'profile' })}
         onOpenRecents={() => setQueueOpen(true, 'recent')}
         onOpenTasteSettings={() => setTasteModalOpen(true)}
@@ -734,6 +737,11 @@ export function App() {
           setGuestGenres(csv);
           showToast('Updated your personalized Home feed');
         }}
+      />
+
+      <DownloadAppModal
+        isOpen={downloadAppOpen}
+        onClose={() => setDownloadAppOpen(false)}
       />
 
       <Toast message={toastMessage} />

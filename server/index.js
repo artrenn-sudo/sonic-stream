@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const { UPLOADS_ROOT, initDb, all, run } = require('./db');
@@ -197,6 +199,22 @@ function createApp() {
   app.use('/api/jam', jamRoutes);
   app.use('/api', tracksRoutes);
   app.use('/api', libraryRoutes);
+
+  // Single-port web static serving when client/dist/index.html is built
+  const clientDistDir = path.resolve(__dirname, '..', 'client', 'dist');
+  const clientIndexHtml = path.join(clientDistDir, 'index.html');
+  if (fs.existsSync(clientIndexHtml)) {
+    app.use(express.static(clientDistDir));
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        return next();
+      }
+      if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) {
+        return next();
+      }
+      return res.sendFile(clientIndexHtml);
+    });
+  }
 
   app.use((err, _req, res, _next) => {
     if (err && err.message) {

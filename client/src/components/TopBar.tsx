@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
+  ArrowDownCircle,
   Bell,
   Check,
   ChevronLeft,
@@ -42,6 +43,7 @@ interface TopBarProps {
   onSearchSubmit: (query: string) => void;
   onHomeClick: () => void;
   onUploadClick: () => void;
+  onOpenDownloadApp: () => void;
   onOpenProfile: () => void;
   onOpenRecents: () => void;
   onOpenTasteSettings: () => void;
@@ -65,6 +67,7 @@ export function TopBar({
   onSearchSubmit,
   onHomeClick,
   onUploadClick,
+  onOpenDownloadApp,
   onOpenProfile,
   onOpenRecents,
   onOpenTasteSettings,
@@ -475,8 +478,21 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Right: Upload + Notifications + User Avatar Dropdown */}
+      {/* Right: Install App (Web Only) + Upload + Notifications + User Avatar Dropdown */}
       <div className="flex items-center gap-2.5 min-w-[160px] justify-end">
+        {typeof window !== 'undefined' &&
+          !(window as unknown as { electronAPI?: unknown }).electronAPI && (
+            <button
+              type="button"
+              onClick={onOpenDownloadApp}
+              title="Download SonicStream Desktop App"
+              className="h-8 px-3 rounded-full text-zinc-300 hover:text-white hover:scale-[1.02] text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+            >
+              <ArrowDownCircle className="w-4 h-4" />
+              <span>Install App</span>
+            </button>
+          )}
+
         <button
           type="button"
           onClick={onUploadClick}

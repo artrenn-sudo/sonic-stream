@@ -18,6 +18,8 @@ jobs:
   build-windows:
     name: Build Windows Installer (.exe)
     runs-on: windows-latest
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -48,6 +50,15 @@ jobs:
           npm --prefix server install
           npm --prefix client install
 
+      - name: Prepare standalone Windows yt-dlp.exe and ffmpeg.exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "electron/bin" | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "electron/bin/yt-dlp.exe"
+          npm install --no-save ffmpeg-static --no-audit --no-fund
+          node -e "const fs = require('fs'); fs.copyFileSync(require('ffmpeg-static'), 'electron/bin/ffmpeg.exe');"
+          Get-ChildItem "electron/bin"
+
       - name: Build Windows NSIS installer
         run: npm run desktop:build
 
@@ -58,10 +69,13 @@ jobs:
           name: SonicStream ${{ github.event.inputs.tag || github.ref_name }}
           body_path: RELEASE_NOTES.md
           files: release/*.exe
+          fail_on_unmatched_files: true
 
   build-macos:
     name: Build macOS Installers (.dmg arm64 & x64)
     runs-on: macos-latest
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -78,33 +92,41 @@ jobs:
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
         run: |
           JWT_VAL="${JWT_SECRET:-sonicstream_desktop_local_secret}"
-          cat <<EOF > server/.env
-          PORT=4000
-          JWT_SECRET=${JWT_VAL}
-          SPOTIFY_CLIENT_ID=${SPOTIFY_CLIENT_ID}
-          SPOTIFY_CLIENT_SECRET=${SPOTIFY_CLIENT_SECRET}
-          EOF
+          printf "PORT=4000\nJWT_SECRET=%s\nSPOTIFY_CLIENT_ID=%s\nSPOTIFY_CLIENT_SECRET=%s\n" \
+            "$JWT_VAL" "$SPOTIFY_CLIENT_ID" "$SPOTIFY_CLIENT_SECRET" > server/.env
 
-      - name: Install dependencies
+      - name: Install dependencies and build frontend
         run: |
           npm install
           npm --prefix server install
           npm --prefix client install
+          npm --prefix client run build
 
-      - name: Download standalone macOS yt-dlp and ffmpeg binaries
+      - name: Ensure macOS icon meets 512x512 minimum for icns generation
+        run: |
+          sips -z 512 512 electron/assets/icon.png
+
+      - name: Package macOS Apple Silicon DMG (arm64)
         run: |
           mkdir -p electron/bin
           curl -fL "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos" -o electron/bin/yt-dlp
-          curl -fL "https://evermeet.cx/ffmpeg/getrelease/zip" -o electron/bin/ffmpeg.zip
-          unzip -o electron/bin/ffmpeg.zip -d electron/bin
-          rm -f electron/bin/ffmpeg.zip
+          npm install --no-save ffmpeg-static --no-audit --no-fund
+          node -e "const fs = require('fs'); fs.copyFileSync(require('ffmpeg-static'), 'electron/bin/ffmpeg');"
           chmod +x electron/bin/yt-dlp electron/bin/ffmpeg
           ls -lh electron/bin
+          npx electron-builder --mac dmg --arm64
+          ls -lh release/*.dmg
 
-      - name: Build frontend and package macOS DMG (arm64 & x64)
+      - name: Package macOS Intel DMG (x64)
+        continue-on-error: true
         run: |
-          npm --prefix client run build
-          npx electron-builder --mac
+          rm -rf node_modules/ffmpeg-static
+          npm_config_arch=x64 npm install --no-save ffmpeg-static --no-audit --no-fund
+          node -e "const fs = require('fs'); fs.copyFileSync(require('ffmpeg-static'), 'electron/bin/ffmpeg');"
+          chmod +x electron/bin/ffmpeg
+          npm_config_arch=x64 npm_config_target_arch=x64 npm --prefix server rebuild sqlite3
+          npx electron-builder --mac dmg --x64
+          ls -lh release/*.dmg
 
       - name: Upload macOS DMGs to GitHub Release
         uses: softprops/action-gh-release@v2
@@ -113,3 +135,4 @@ jobs:
           name: SonicStream ${{ github.event.inputs.tag || github.ref_name }}
           body_path: RELEASE_NOTES.md
           files: release/*.dmg
+          fail_on_unmatched_files: true

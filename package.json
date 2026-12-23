@@ -57,16 +57,11 @@
     },
     "mac": {
       "category": "public.app-category.music",
+      "identity": null,
       "icon": "electron/assets/icon.png",
       "artifactName": "${productName}-${version}-${arch}.${ext}",
       "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64",
-            "x64"
-          ]
-        }
+        "dmg"
       ]
     }
   },

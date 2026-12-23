@@ -6,7 +6,7 @@ const express = require('express');
 const multer = require('multer');
 const { UPLOADS_ROOT, all, get, run, extractPrimaryArtist } = require('../db');
 const { optionalAuth, requireAuth } = require('../middleware/auth');
-const { getYtDlpPath, withFfmpegArgs } = require('../utils/binaries');
+const { getYtDlpPath, withFfmpegArgs, withYtDlpArgs } = require('../utils/binaries');
 
 const execFileAsync = promisify(execFile);
 const router = express.Router();
@@ -362,7 +362,12 @@ async function performTrackUpgrade(track) {
 
   const { stdout } = await execFileAsync(
     getYtDlpPath(),
-    ['--flat-playlist', '--dump-json', '--no-warnings', `ytsearch3:${query}`],
+    withYtDlpArgs([
+      '--flat-playlist',
+      '--dump-json',
+      '--no-warnings',
+      `ytsearch3:${query}`,
+    ]),
     { timeout: 25000, maxBuffer: 10 * 1024 * 1024 }
   );
 
@@ -591,7 +596,12 @@ async function resolveCleanMvYoutubeId(track, force = false) {
 
   const { stdout } = await execFileAsync(
     getYtDlpPath(),
-    ['--flat-playlist', '--dump-json', '--no-warnings', `ytsearch5:${query}`],
+    withYtDlpArgs([
+      '--flat-playlist',
+      '--dump-json',
+      '--no-warnings',
+      `ytsearch5:${query}`,
+    ]),
     { timeout: 25000, maxBuffer: 10 * 1024 * 1024 }
   );
 

@@ -4,7 +4,7 @@ const path = require('path');
 const { promisify } = require('util');
 const express = require('express');
 const { UPLOADS_ROOT, get, run, extractPrimaryArtist } = require('../db');
-const { getYtDlpPath, withFfmpegArgs } = require('../utils/binaries');
+const { getYtDlpPath, withFfmpegArgs, withYtDlpArgs } = require('../utils/binaries');
 
 const execFileAsync = promisify(execFile);
 const router = express.Router();
@@ -52,7 +52,12 @@ router.get('/search', async (req, res) => {
   try {
     const { stdout } = await execFileAsync(
       getYtDlpPath(),
-      ['--flat-playlist', '--dump-json', '--no-warnings', `ytsearch${limit}:${q}`],
+      withYtDlpArgs([
+        '--flat-playlist',
+        '--dump-json',
+        '--no-warnings',
+        `ytsearch${limit}:${q}`,
+      ]),
       { timeout: 25000, maxBuffer: 10 * 1024 * 1024 }
     );
 

@@ -1,5 +1,9 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+
+const DEFAULT_SECRET_COOKIES_PATH = '/etc/secrets/cookies.txt';
+let cachedSourceMtimeMs = -1;
 
 function resolveBundledBinDir() {
   const envDir = (process.env.SONIC_BIN_DIR || '').trim();
@@ -57,17 +61,53 @@ function getFfmpegPath() {
   return 'ffmpeg';
 }
 
-function withFfmpegArgs(args) {
-  const ffmpegDir = getFfmpegDir();
-  if (ffmpegDir) {
-    return ['--ffmpeg-location', ffmpegDir, ...args];
+function getYtDlpCookieArgs() {
+  const configured = (process.env.YTDLP_COOKIES_PATH || '').trim();
+  const sourcePath = configured || DEFAULT_SECRET_COOKIES_PATH;
+  if (!sourcePath || !fs.existsSync(sourcePath)) {
+    return [];
   }
-  return args;
+
+  try {
+    fs.accessSync(sourcePath, fs.constants.W_OK);
+    fs.accessSync(path.dirname(sourcePath), fs.constants.W_OK);
+    return ['--cookies', sourcePath];
+  } catch {
+    // Render Secret Files (/etc/secrets/*) are mounted read-only; mirror to a writable temp file so yt-dlp cookie save-back never throws EROFS.
+    try {
+      const writableCopy = path.join(os.tmpdir(), 'sonic_ytdlp_cookies.txt');
+      const stat = fs.statSync(sourcePath);
+      if (!fs.existsSync(writableCopy) || stat.mtimeMs !== cachedSourceMtimeMs) {
+        fs.copyFileSync(sourcePath, writableCopy);
+        cachedSourceMtimeMs = stat.mtimeMs;
+      }
+      return ['--cookies', writableCopy];
+    } catch {
+      return ['--cookies', sourcePath];
+    }
+  }
+}
+
+function withYtDlpArgs(args) {
+  const cookieArgs = getYtDlpCookieArgs();
+  return cookieArgs.length > 0 ? [...cookieArgs, ...args] : args;
+}
+
+function withFfmpegArgs(args) {
+  const cookieArgs = getYtDlpCookieArgs();
+  const ffmpegDir = getFfmpegDir();
+  const prefix = [...cookieArgs];
+  if (ffmpegDir) {
+    prefix.push('--ffmpeg-location', ffmpegDir);
+  }
+  return prefix.length > 0 ? [...prefix, ...args] : args;
 }
 
 module.exports = {
   getYtDlpPath,
   getFfmpegDir,
   getFfmpegPath,
+  getYtDlpCookieArgs,
+  withYtDlpArgs,
   withFfmpegArgs,
 };

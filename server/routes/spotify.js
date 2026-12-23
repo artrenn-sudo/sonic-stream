@@ -13,7 +13,7 @@ const {
   normalizeAlbumTitleKey,
 } = require('../db');
 const { optionalAuth } = require('../middleware/auth');
-const { getYtDlpPath, withFfmpegArgs } = require('../utils/binaries');
+const { getYtDlpPath, withFfmpegArgs, withYtDlpArgs } = require('../utils/binaries');
 const {
   getChartPlaylistDetail,
   getCredentials,
@@ -457,7 +457,12 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
 
   const { stdout } = await execFileAsync(
     getYtDlpPath(),
-    ['--flat-playlist', '--dump-json', '--no-warnings', `ytsearch3:${query}`],
+    withYtDlpArgs([
+      '--flat-playlist',
+      '--dump-json',
+      '--no-warnings',
+      `ytsearch3:${query}`,
+    ]),
     { timeout: 25000, maxBuffer: 10 * 1024 * 1024 }
   );
 

@@ -7,8 +7,8 @@
     "prepare:bins": "node scripts/prepare-bins.js",
     "desktop:dev": "concurrently -k \"npm --prefix client run dev\" \"wait-on http://localhost:5173 && electron . --dev\"",
     "desktop:start": "electron .",
-    "desktop:build": "npm run prepare:bins && npm --prefix client run build && electron-builder --win",
-    "desktop:build:mac": "npm --prefix client run build && electron-builder --mac",
+    "desktop:build": "npm run prepare:bins && npm --prefix client run build && electron-builder --win --publish never",
+    "desktop:build:mac": "npm --prefix client run build && electron-builder --mac --publish never",
     "release:win": "node scripts/publish-release.js"
   },
   "build": {

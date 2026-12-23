@@ -68,7 +68,7 @@ jobs:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           name: SonicStream ${{ github.event.inputs.tag || github.ref_name }}
           body_path: RELEASE_NOTES.md
-          files: release/*.exe
+          files: release/*Setup*.exe
           fail_on_unmatched_files: true
 
   build-macos:
@@ -114,7 +114,7 @@ jobs:
           node -e "const fs = require('fs'); fs.copyFileSync(require('ffmpeg-static'), 'electron/bin/ffmpeg');"
           chmod +x electron/bin/yt-dlp electron/bin/ffmpeg
           ls -lh electron/bin
-          npx electron-builder --mac dmg --arm64
+          npx electron-builder --mac dmg --arm64 --publish never
           ls -lh release/*.dmg
 
       - name: Package macOS Intel DMG (x64)
@@ -124,8 +124,7 @@ jobs:
           npm_config_arch=x64 npm install --no-save ffmpeg-static --no-audit --no-fund
           node -e "const fs = require('fs'); fs.copyFileSync(require('ffmpeg-static'), 'electron/bin/ffmpeg');"
           chmod +x electron/bin/ffmpeg
-          npm_config_arch=x64 npm_config_target_arch=x64 npm --prefix server rebuild sqlite3
-          npx electron-builder --mac dmg --x64
+          npx electron-builder --mac dmg --x64 --publish never
           ls -lh release/*.dmg
 
       - name: Upload macOS DMGs to GitHub Release

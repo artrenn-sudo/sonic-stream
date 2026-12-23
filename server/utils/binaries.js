@@ -7,6 +7,8 @@ const { promisify } = require('util');
 const execFileAsync = promisify(execFile);
 
 const DEFAULT_SECRET_COOKIES_PATH = '/etc/secrets/cookies.txt';
+const PRIMARY_YOUTUBE_EXTRACTOR_ARGS = 'youtube:player_client=tv,mweb,visionos,web';
+const RETRY_YOUTUBE_EXTRACTOR_ARGS = 'youtube:player_client=android,android_vr,tv,mweb';
 let cachedSourceMtimeMs = -1;
 
 function resolveBundledBinDir() {
@@ -92,52 +94,98 @@ function getYtDlpCookieArgs() {
   }
 }
 
+function stripExtractorArgs(args) {
+  const cleaned = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === '--extractor-args') {
+      i += 1;
+      continue;
+    }
+    if (typeof args[i] === 'string' && args[i].startsWith('--extractor-args=')) {
+      continue;
+    }
+    cleaned.push(args[i]);
+  }
+  return cleaned;
+}
+
+function hasExtractorArgs(args) {
+  return args.some(
+    (arg) =>
+      arg === '--extractor-args' ||
+      (typeof arg === 'string' && arg.startsWith('--extractor-args='))
+  );
+}
+
 function withYtDlpArgs(args) {
   const cookieArgs = getYtDlpCookieArgs();
-  return cookieArgs.length > 0 ? [...cookieArgs, ...args] : args;
+  const extractorArgs = hasExtractorArgs(args)
+    ? []
+    : ['--extractor-args', PRIMARY_YOUTUBE_EXTRACTOR_ARGS];
+  const prefix = [...cookieArgs, ...extractorArgs];
+  return prefix.length > 0 ? [...prefix, ...args] : args;
 }
 
 function withFfmpegArgs(args) {
   const cookieArgs = getYtDlpCookieArgs();
   const ffmpegDir = getFfmpegDir();
-  const prefix = [...cookieArgs];
+  const extractorArgs = hasExtractorArgs(args)
+    ? []
+    : ['--extractor-args', PRIMARY_YOUTUBE_EXTRACTOR_ARGS];
+  const prefix = [...cookieArgs, ...extractorArgs];
   if (ffmpegDir) {
     prefix.push('--ffmpeg-location', ffmpegDir);
   }
   return prefix.length > 0 ? [...prefix, ...args] : args;
 }
 
-function isYtDlp403Error(err) {
+function isRetryableYtDlpError(err) {
   if (!err) return false;
   const combined = `${err.stderr || ''}\n${err.stdout || ''}\n${err.message || ''}`;
-  return /\b403\b|forbidden/i.test(combined);
+  return /\b403\b|forbidden|page needs to be reloaded|drm protected/i.test(combined);
 }
 
 async function execYtDlp(args, options = {}) {
   const ytDlpBin = getYtDlpPath();
+  const initialArgs = hasExtractorArgs(args)
+    ? args
+    : ['--extractor-args', PRIMARY_YOUTUBE_EXTRACTOR_ARGS, ...args];
+
   try {
-    return await execFileAsync(ytDlpBin, args, options);
+    return await execFileAsync(ytDlpBin, initialArgs, options);
   } catch (err) {
-    if (!isYtDlp403Error(err)) {
+    if (!isRetryableYtDlpError(err)) {
       throw err;
     }
-    const retryArgs = args.includes('--rm-cache-dir')
-      ? args
-      : ['--rm-cache-dir', ...args];
+    const baseArgs = stripExtractorArgs(initialArgs).filter(
+      (arg) => arg !== '--rm-cache-dir' && arg !== '--no-continue'
+    );
+    const isDownloadCall = baseArgs.includes('-o') || baseArgs.includes('--output');
+    const retryPrefix = [
+      '--rm-cache-dir',
+      ...(isDownloadCall ? ['--no-continue'] : []),
+      '--extractor-args',
+      RETRY_YOUTUBE_EXTRACTOR_ARGS,
+    ];
+    const retryArgs = [...retryPrefix, ...baseArgs];
+
     console.warn(
-      '[yt-dlp] HTTP 403 Forbidden detected; retrying once with --rm-cache-dir...'
+      '[yt-dlp] Transient 403 / reload error detected; retrying silently with --rm-cache-dir and fallback player_client...'
     );
     return await execFileAsync(ytDlpBin, retryArgs, options);
   }
 }
 
 module.exports = {
+  PRIMARY_YOUTUBE_EXTRACTOR_ARGS,
+  RETRY_YOUTUBE_EXTRACTOR_ARGS,
   getYtDlpPath,
   getFfmpegDir,
   getFfmpegPath,
   getYtDlpCookieArgs,
   withYtDlpArgs,
   withFfmpegArgs,
-  isYtDlp403Error,
+  isYtDlp403Error: isRetryableYtDlpError,
+  isRetryableYtDlpError,
   execYtDlp,
 };

@@ -755,7 +755,7 @@ async function performVideoFetch(track, force = false) {
       await execYtDlp(
         withFfmpegArgs([
           '--extractor-args',
-          'youtube:player_client=tv',
+          'youtube:player_client=android,android_vr,tv,mweb',
           '-f',
           'best[height<=720][ext=mp4]/best[ext=mp4]/best',
           '--merge-output-format',

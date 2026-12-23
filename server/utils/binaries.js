@@ -1,6 +1,10 @@
+const { execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { promisify } = require('util');
+
+const execFileAsync = promisify(execFile);
 
 const DEFAULT_SECRET_COOKIES_PATH = '/etc/secrets/cookies.txt';
 let cachedSourceMtimeMs = -1;
@@ -103,6 +107,30 @@ function withFfmpegArgs(args) {
   return prefix.length > 0 ? [...prefix, ...args] : args;
 }
 
+function isYtDlp403Error(err) {
+  if (!err) return false;
+  const combined = `${err.stderr || ''}\n${err.stdout || ''}\n${err.message || ''}`;
+  return /\b403\b|forbidden/i.test(combined);
+}
+
+async function execYtDlp(args, options = {}) {
+  const ytDlpBin = getYtDlpPath();
+  try {
+    return await execFileAsync(ytDlpBin, args, options);
+  } catch (err) {
+    if (!isYtDlp403Error(err)) {
+      throw err;
+    }
+    const retryArgs = args.includes('--rm-cache-dir')
+      ? args
+      : ['--rm-cache-dir', ...args];
+    console.warn(
+      '[yt-dlp] HTTP 403 Forbidden detected; retrying once with --rm-cache-dir...'
+    );
+    return await execFileAsync(ytDlpBin, retryArgs, options);
+  }
+}
+
 module.exports = {
   getYtDlpPath,
   getFfmpegDir,
@@ -110,4 +138,6 @@ module.exports = {
   getYtDlpCookieArgs,
   withYtDlpArgs,
   withFfmpegArgs,
+  isYtDlp403Error,
+  execYtDlp,
 };

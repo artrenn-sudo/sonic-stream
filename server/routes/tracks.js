@@ -1,14 +1,11 @@
-const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const { promisify } = require('util');
 const express = require('express');
 const multer = require('multer');
 const { UPLOADS_ROOT, all, get, run, extractPrimaryArtist } = require('../db');
 const { optionalAuth, requireAuth } = require('../middleware/auth');
-const { getYtDlpPath, withFfmpegArgs, withYtDlpArgs } = require('../utils/binaries');
+const { execYtDlp, withFfmpegArgs, withYtDlpArgs } = require('../utils/binaries');
 
-const execFileAsync = promisify(execFile);
 const router = express.Router();
 const inFlightUpgrades = new Map();
 
@@ -360,8 +357,7 @@ async function performTrackUpgrade(track) {
   const cleanTitle = cleanLyricsQuery(track.title || '');
   const query = `${cleanArtist} ${cleanTitle} audio`.trim();
 
-  const { stdout } = await execFileAsync(
-    getYtDlpPath(),
+  const { stdout } = await execYtDlp(
     withYtDlpArgs([
       '--flat-playlist',
       '--dump-json',
@@ -395,8 +391,7 @@ async function performTrackUpgrade(track) {
   const outputTemplate = path.join(AUDIO_DIR, `full_${track.id}.%(ext)s`);
   const watchUrl = `https://www.youtube.com/watch?v=${chosen.videoId}`;
 
-  await execFileAsync(
-    getYtDlpPath(),
+  await execYtDlp(
     withFfmpegArgs([
       '-x',
       '--audio-format',
@@ -594,8 +589,7 @@ async function resolveCleanMvYoutubeId(track, force = false) {
   const cleanTitle = cleanMvSearchTitle(track.title || '') || String(track.title || '').trim();
   const query = `${primaryArtist} ${cleanTitle} mv`.trim();
 
-  const { stdout } = await execFileAsync(
-    getYtDlpPath(),
+  const { stdout } = await execYtDlp(
     withYtDlpArgs([
       '--flat-playlist',
       '--dump-json',
@@ -701,8 +695,7 @@ async function performVideoFetch(track, force = false) {
 
   // Attempt 1: Standard 720p MP4 (no --extractor-args)
   try {
-    await execFileAsync(
-      getYtDlpPath(),
+    await execYtDlp(
       withFfmpegArgs([
         '-f',
         'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[ext=mp4]',
@@ -730,8 +723,7 @@ async function performVideoFetch(track, force = false) {
   if (!downloadedOk) {
     cleanupPartialVideoFiles(track.id);
     try {
-      await execFileAsync(
-        getYtDlpPath(),
+      await execYtDlp(
         withFfmpegArgs([
           '-f',
           'best[ext=mp4]/best',
@@ -760,8 +752,7 @@ async function performVideoFetch(track, force = false) {
   if (!downloadedOk) {
     cleanupPartialVideoFiles(track.id);
     try {
-      await execFileAsync(
-        getYtDlpPath(),
+      await execYtDlp(
         withFfmpegArgs([
           '--extractor-args',
           'youtube:player_client=tv',

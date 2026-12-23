@@ -1,12 +1,9 @@
-const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const { promisify } = require('util');
 const express = require('express');
 const { UPLOADS_ROOT, get, run, extractPrimaryArtist } = require('../db');
-const { getYtDlpPath, withFfmpegArgs, withYtDlpArgs } = require('../utils/binaries');
+const { execYtDlp, withFfmpegArgs, withYtDlpArgs } = require('../utils/binaries');
 
-const execFileAsync = promisify(execFile);
 const router = express.Router();
 
 const AUDIO_DIR = path.join(UPLOADS_ROOT, 'audio');
@@ -50,8 +47,7 @@ router.get('/search', async (req, res) => {
   const limit = Math.max(1, Math.min(25, Number(req.query.limit) || 15));
 
   try {
-    const { stdout } = await execFileAsync(
-      getYtDlpPath(),
+    const { stdout } = await execYtDlp(
       withYtDlpArgs([
         '--flat-playlist',
         '--dump-json',
@@ -205,8 +201,7 @@ async function performImport({ videoId, title, artist, duration_sec, thumbnail }
   const outputTemplate = path.join(AUDIO_DIR, `yt_${videoId}.%(ext)s`);
   const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
 
-  await execFileAsync(
-    getYtDlpPath(),
+  await execYtDlp(
     withFfmpegArgs([
       '-x',
       '--audio-format',

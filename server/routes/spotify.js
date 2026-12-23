@@ -1,8 +1,6 @@
-const { execFile } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { promisify } = require('util');
 const express = require('express');
 const {
   UPLOADS_ROOT,
@@ -13,7 +11,7 @@ const {
   normalizeAlbumTitleKey,
 } = require('../db');
 const { optionalAuth } = require('../middleware/auth');
-const { getYtDlpPath, withFfmpegArgs, withYtDlpArgs } = require('../utils/binaries');
+const { execYtDlp, withFfmpegArgs, withYtDlpArgs } = require('../utils/binaries');
 const {
   getChartPlaylistDetail,
   getCredentials,
@@ -25,7 +23,6 @@ const {
   searchSpotify,
 } = require('../services/spotify');
 
-const execFileAsync = promisify(execFile);
 const router = express.Router();
 
 const AUDIO_DIR = path.join(UPLOADS_ROOT, 'audio');
@@ -455,8 +452,7 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
   const fileKey = spotifyId && spotifyId.trim().length > 0 ? spotifyId : md5Hash;
   const query = `${primaryArtistName} ${title} audio`.trim();
 
-  const { stdout } = await execFileAsync(
-    getYtDlpPath(),
+  const { stdout } = await execYtDlp(
     withYtDlpArgs([
       '--flat-playlist',
       '--dump-json',
@@ -490,8 +486,7 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
   const outputTemplate = path.join(AUDIO_DIR, `sp_${fileKey}.%(ext)s`);
   const watchUrl = `https://www.youtube.com/watch?v=${chosen.videoId}`;
 
-  await execFileAsync(
-    getYtDlpPath(),
+  await execYtDlp(
     withFfmpegArgs([
       '-x',
       '--audio-format',

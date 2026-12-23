@@ -393,6 +393,8 @@ async function performTrackUpgrade(track) {
 
   await execYtDlp(
     withFfmpegArgs([
+      '-f',
+      'bestaudio/best',
       '-x',
       '--audio-format',
       'mp3',
@@ -755,7 +757,7 @@ async function performVideoFetch(track, force = false) {
       await execYtDlp(
         withFfmpegArgs([
           '--extractor-args',
-          'youtube:player_client=android,android_vr,tv,mweb',
+          'youtube:player_client=android_vr,tv',
           '-f',
           'best[height<=720][ext=mp4]/best[ext=mp4]/best',
           '--merge-output-format',

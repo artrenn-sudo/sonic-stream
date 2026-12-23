@@ -7,8 +7,9 @@ const { promisify } = require('util');
 const execFileAsync = promisify(execFile);
 
 const DEFAULT_SECRET_COOKIES_PATH = '/etc/secrets/cookies.txt';
-const PRIMARY_YOUTUBE_EXTRACTOR_ARGS = 'youtube:player_client=tv,mweb,visionos,web';
-const RETRY_YOUTUBE_EXTRACTOR_ARGS = 'youtube:player_client=android,android_vr,tv,mweb';
+const COOKIES_YOUTUBE_EXTRACTOR_ARGS = 'youtube:player_client=tv,mweb,web';
+const DESKTOP_YOUTUBE_EXTRACTOR_ARGS = 'youtube:player_client=tv,web';
+const RETRY_YOUTUBE_EXTRACTOR_ARGS = 'youtube:player_client=android_vr,tv';
 let cachedSourceMtimeMs = -1;
 
 function resolveBundledBinDir() {
@@ -109,6 +110,21 @@ function stripExtractorArgs(args) {
   return cleaned;
 }
 
+function stripCookieArgs(args) {
+  const cleaned = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === '--cookies') {
+      i += 1;
+      continue;
+    }
+    if (typeof args[i] === 'string' && args[i].startsWith('--cookies=')) {
+      continue;
+    }
+    cleaned.push(args[i]);
+  }
+  return cleaned;
+}
+
 function hasExtractorArgs(args) {
   return args.some(
     (arg) =>
@@ -117,39 +133,98 @@ function hasExtractorArgs(args) {
   );
 }
 
-function withYtDlpArgs(args) {
-  const cookieArgs = getYtDlpCookieArgs();
+function usesAndroidPlayerClient(args) {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--extractor-args' && typeof args[i + 1] === 'string') {
+      if (/\bandroid(?:_vr)?\b/i.test(args[i + 1])) return true;
+    } else if (
+      typeof arg === 'string' &&
+      arg.startsWith('--extractor-args=') &&
+      /\bandroid(?:_vr)?\b/i.test(arg)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function ensureBestAudioFormatArgs(args) {
+  const isExtractAudio =
+    args.includes('-x') || args.includes('--extract-audio');
+  if (!isExtractAudio) return args;
+
+  const hasFormatSelector = args.some(
+    (arg) =>
+      arg === '-f' ||
+      arg === '--format' ||
+      (typeof arg === 'string' &&
+        (arg.startsWith('-f=') || arg.startsWith('--format=')))
+  );
+  if (hasFormatSelector) return args;
+
+  return ['-f', 'bestaudio/best', ...args];
+}
+
+function buildPrimaryPrefix(args, includeFfmpeg = false) {
+  const rawCookieArgs = usesAndroidPlayerClient(args) ? [] : getYtDlpCookieArgs();
+  const hasCookies = rawCookieArgs.length > 0;
+  const primaryClientSpec = hasCookies
+    ? COOKIES_YOUTUBE_EXTRACTOR_ARGS
+    : DESKTOP_YOUTUBE_EXTRACTOR_ARGS;
   const extractorArgs = hasExtractorArgs(args)
     ? []
-    : ['--extractor-args', PRIMARY_YOUTUBE_EXTRACTOR_ARGS];
-  const prefix = [...cookieArgs, ...extractorArgs];
-  return prefix.length > 0 ? [...prefix, ...args] : args;
+    : ['--extractor-args', primaryClientSpec];
+
+  const prefix = [...rawCookieArgs, ...extractorArgs];
+  if (includeFfmpeg) {
+    const ffmpegDir = getFfmpegDir();
+    if (ffmpegDir) {
+      prefix.push('--ffmpeg-location', ffmpegDir);
+    }
+  }
+  return prefix;
+}
+
+function withYtDlpArgs(args) {
+  const normalizedArgs = ensureBestAudioFormatArgs(args);
+  const prefix = buildPrimaryPrefix(normalizedArgs, false);
+  return prefix.length > 0 ? [...prefix, ...normalizedArgs] : normalizedArgs;
 }
 
 function withFfmpegArgs(args) {
-  const cookieArgs = getYtDlpCookieArgs();
-  const ffmpegDir = getFfmpegDir();
-  const extractorArgs = hasExtractorArgs(args)
-    ? []
-    : ['--extractor-args', PRIMARY_YOUTUBE_EXTRACTOR_ARGS];
-  const prefix = [...cookieArgs, ...extractorArgs];
-  if (ffmpegDir) {
-    prefix.push('--ffmpeg-location', ffmpegDir);
-  }
-  return prefix.length > 0 ? [...prefix, ...args] : args;
+  const normalizedArgs = ensureBestAudioFormatArgs(args);
+  const prefix = buildPrimaryPrefix(normalizedArgs, true);
+  return prefix.length > 0 ? [...prefix, ...normalizedArgs] : normalizedArgs;
 }
 
 function isRetryableYtDlpError(err) {
   if (!err) return false;
   const combined = `${err.stderr || ''}\n${err.stdout || ''}\n${err.message || ''}`;
-  return /\b403\b|forbidden|page needs to be reloaded|drm protected/i.test(combined);
+  return /\b403\b|forbidden|page needs to be reloaded|requested format is not available|drm protected/i.test(
+    combined
+  );
 }
 
 async function execYtDlp(args, options = {}) {
   const ytDlpBin = getYtDlpPath();
-  const initialArgs = hasExtractorArgs(args)
-    ? args
-    : ['--extractor-args', PRIMARY_YOUTUBE_EXTRACTOR_ARGS, ...args];
+  const normalizedArgs = ensureBestAudioFormatArgs(args);
+  const hasCookiesInArgs = normalizedArgs.some(
+    (arg) =>
+      arg === '--cookies' ||
+      (typeof arg === 'string' && arg.startsWith('--cookies='))
+  );
+  const defaultExtractorSpec = hasCookiesInArgs
+    ? COOKIES_YOUTUBE_EXTRACTOR_ARGS
+    : DESKTOP_YOUTUBE_EXTRACTOR_ARGS;
+
+  let initialArgs = hasExtractorArgs(normalizedArgs)
+    ? normalizedArgs
+    : ['--extractor-args', defaultExtractorSpec, ...normalizedArgs];
+
+  if (usesAndroidPlayerClient(initialArgs)) {
+    initialArgs = stripCookieArgs(initialArgs);
+  }
 
   try {
     return await execFileAsync(ytDlpBin, initialArgs, options);
@@ -157,7 +232,7 @@ async function execYtDlp(args, options = {}) {
     if (!isRetryableYtDlpError(err)) {
       throw err;
     }
-    const baseArgs = stripExtractorArgs(initialArgs).filter(
+    const baseArgs = stripCookieArgs(stripExtractorArgs(initialArgs)).filter(
       (arg) => arg !== '--rm-cache-dir' && arg !== '--no-continue'
     );
     const isDownloadCall = baseArgs.includes('-o') || baseArgs.includes('--output');
@@ -170,14 +245,15 @@ async function execYtDlp(args, options = {}) {
     const retryArgs = [...retryPrefix, ...baseArgs];
 
     console.warn(
-      '[yt-dlp] Transient 403 / reload error detected; retrying silently with --rm-cache-dir and fallback player_client...'
+      '[yt-dlp] Transient 403 / reload / format error detected; retrying silently without cookies using android_vr,tv...'
     );
     return await execFileAsync(ytDlpBin, retryArgs, options);
   }
 }
 
 module.exports = {
-  PRIMARY_YOUTUBE_EXTRACTOR_ARGS,
+  COOKIES_YOUTUBE_EXTRACTOR_ARGS,
+  DESKTOP_YOUTUBE_EXTRACTOR_ARGS,
   RETRY_YOUTUBE_EXTRACTOR_ARGS,
   getYtDlpPath,
   getFfmpegDir,

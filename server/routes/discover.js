@@ -203,6 +203,8 @@ async function performImport({ videoId, title, artist, duration_sec, thumbnail }
 
   await execYtDlp(
     withFfmpegArgs([
+      '-f',
+      'bestaudio/best',
       '-x',
       '--audio-format',
       'mp3',

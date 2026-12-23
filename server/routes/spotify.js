@@ -488,6 +488,8 @@ async function resolveOrDownloadSpotifyTrack(payload, userId = 0) {
 
   await execYtDlp(
     withFfmpegArgs([
+      '-f',
+      'bestaudio/best',
       '-x',
       '--audio-format',
       'mp3',
